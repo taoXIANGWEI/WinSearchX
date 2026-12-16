@@ -1,0 +1,1186 @@
+<Window x:Class="WinSearchX.UI.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="WinSearchX"
+        Width="840"
+        Height="860"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Topmost="True"
+        FontFamily="Microsoft YaHei UI, Segoe UI Variable, Segoe UI">
+
+    <Window.Resources>
+        <SolidColorBrush x:Key="WinSearchX_ItemTileBrush" Color="#722C323E"/>
+
+        <!-- 极细现代深色滚动条样式 -->
+        <Style TargetType="{x:Type ScrollBar}">
+            <Setter Property="Width" Value="5"/>
+            <Setter Property="MinWidth" Value="5"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type ScrollBar}">
+                        <Grid x:Name="GridRoot" Background="Transparent">
+                            <Track x:Name="PART_Track" IsDirectionReversed="True">
+                                <Track.Thumb>
+                                    <Thumb>
+                                        <Thumb.Style>
+                                            <Style TargetType="{x:Type Thumb}">
+                                                <Setter Property="OverridesDefaultStyle" Value="True"/>
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="{x:Type Thumb}">
+                                                            <Border x:Name="ThumbBorder"
+                                                                    Background="#55808896"
+                                                                    CornerRadius="2.5"
+                                                                    Margin="0,2"/>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="ThumbBorder" Property="Background" Value="#909AA8BC"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </Thumb.Style>
+                                    </Thumb>
+                                </Track.Thumb>
+                            </Track>
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 分类筛选胶囊按钮样式（带悬浮微放大、高光过渡与按压回弹） -->
+        <Style x:Key="FilterPillStyle" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#C7CDD6"/>
+            <Setter Property="Padding" Value="13,5"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Grid RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <ScaleTransform x:Name="HoverScale" ScaleX="1" ScaleY="1"/>
+                            </Grid.RenderTransform>
+                            <Border x:Name="Bd"
+                                    BorderThickness="1"
+                                    CornerRadius="14"
+                                    RenderTransformOrigin="0.5,0.5">
+                                <Border.Background>
+                                    <SolidColorBrush Color="Transparent"/>
+                                </Border.Background>
+                                <Border.BorderBrush>
+                                    <SolidColorBrush Color="Transparent"/>
+                                </Border.BorderBrush>
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="Scale" ScaleX="1" ScaleY="1"/>
+                                </Border.RenderTransform>
+                                <Grid>
+                                    <Border x:Name="HoverOverlay"
+                                            Background="#48FFFFFF"
+                                            BorderBrush="#4262C8FF"
+                                            BorderThickness="1"
+                                            CornerRadius="13"
+                                            Opacity="0"
+                                            IsHitTestVisible="False"/>
+                                    <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverOverlay" Storyboard.TargetProperty="Opacity" To="0.45" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.04" Duration="0:0:0.15">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.04" Duration="0:0:0.15">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverOverlay" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.14"/>
+                                            <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.14"/>
+                                            <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.14"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter Property="Foreground" Value="#7CE0FF"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)" To="#581E527D" Duration="0:0:0.16"/>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#AA4CC2FF" Duration="0:0:0.16"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)" To="Transparent" Duration="0:0:0.12"/>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="Transparent" Duration="0:0:0.12"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleX" To="0.93" Duration="0:0:0.06"/>
+                                            <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleY" To="0.93" Duration="0:0:0.06"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.16">
+                                                <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.3"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.16">
+                                                <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.3"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 扁平图标按钮样式（带悬浮弹性放大与按压回弹） -->
+        <Style x:Key="IconBtnStyle" TargetType="Button">
+            <Setter Property="Foreground" Value="#D0D5DE"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Width" Value="30"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <ScaleTransform x:Name="HoverScale" ScaleX="1" ScaleY="1"/>
+                            </Grid.RenderTransform>
+                            <Border x:Name="Bd" CornerRadius="7" BorderThickness="1" RenderTransformOrigin="0.5,0.5">
+                                <Border.Background>
+                                    <SolidColorBrush Color="Transparent"/>
+                                </Border.Background>
+                                <Border.BorderBrush>
+                                    <SolidColorBrush Color="Transparent"/>
+                                </Border.BorderBrush>
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="Scale" ScaleX="1" ScaleY="1"/>
+                                </Border.RenderTransform>
+                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="#FFFFFF"/>
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)" To="#36FFFFFF" Duration="0:0:0.11"/>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#48FFFFFF" Duration="0:0:0.11"/>
+                                            <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.06" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.06" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)" To="Transparent" Duration="0:0:0.12"/>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="Transparent" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.13"/>
+                                            <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.13"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleX" To="0.9" Duration="0:0:0.06"/>
+                                            <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleY" To="0.9" Duration="0:0:0.06"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.16">
+                                                <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.3"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.16">
+                                                <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.3"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 结果列表项样式（带悬浮流光渐变、独立右移特效及选中蓝条弹性展开） -->
+        <Style x:Key="ResultItemStyle" TargetType="ListBoxItem">
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="Margin" Value="0,1.5"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd"
+                                BorderThickness="1"
+                                CornerRadius="8">
+                            <Border.Background>
+                                <SolidColorBrush Color="Transparent"/>
+                            </Border.Background>
+                            <Border.BorderBrush>
+                                <SolidColorBrush Color="Transparent"/>
+                            </Border.BorderBrush>
+                            <Grid>
+                                <Border x:Name="HoverOverlay"
+                                        BorderBrush="#4262C8FF"
+                                        BorderThickness="1"
+                                        CornerRadius="7"
+                                        Opacity="0"
+                                        IsHitTestVisible="False">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                            <GradientStop Color="#344CC2FF" Offset="0.0"/>
+                                            <GradientStop Color="#1EFFFFFF" Offset="0.45"/>
+                                            <GradientStop Color="#06FFFFFF" Offset="1.0"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                </Border>
+                                <Grid Margin="{TemplateBinding Padding}">
+                                    <Border x:Name="Indicator"
+                                            Width="3"
+                                            Height="22"
+                                            HorizontalAlignment="Left"
+                                            VerticalAlignment="Center"
+                                            Margin="-7,0,0,0"
+                                            CornerRadius="1.5"
+                                            Background="#4CC2FF"
+                                            Opacity="0"
+                                            RenderTransformOrigin="0.5,0.5">
+                                        <Border.RenderTransform>
+                                            <ScaleTransform x:Name="IndicatorScale" ScaleX="1" ScaleY="0.15"/>
+                                        </Border.RenderTransform>
+                                    </Border>
+                                    <Grid x:Name="HoverShiftGrid">
+                                        <Grid.RenderTransform>
+                                            <TranslateTransform x:Name="HoverShift" X="0"/>
+                                        </Grid.RenderTransform>
+                                        <Grid x:Name="ItemContentGrid">
+                                            <Grid.RenderTransform>
+                                                <TranslateTransform x:Name="ItemShift" X="0"/>
+                                            </Grid.RenderTransform>
+                                            <ContentPresenter/>
+                                        </Grid>
+                                    </Grid>
+                                </Grid>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverOverlay" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.11"/>
+                                            <DoubleAnimation Storyboard.TargetName="HoverShift" Storyboard.TargetProperty="X" To="3.0" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="HoverOverlay" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.14"/>
+                                            <DoubleAnimation Storyboard.TargetName="HoverShift" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)" To="#36FFFFFF" Duration="0:0:0.15"/>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#46FFFFFF" Duration="0:0:0.15"/>
+                                            <DoubleAnimation Storyboard.TargetName="Indicator" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.14"/>
+                                            <DoubleAnimation Storyboard.TargetName="IndicatorScale" Storyboard.TargetProperty="ScaleY" From="0.15" To="1" Duration="0:0:0.22">
+                                                <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.35"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="ItemShift" Storyboard.TargetProperty="X" To="5.5" Duration="0:0:0.19">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)" To="Transparent" Duration="0:0:0.12"/>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="Transparent" Duration="0:0:0.12"/>
+                                            <DoubleAnimation Storyboard.TargetName="Indicator" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.1"/>
+                                            <DoubleAnimation Storyboard.TargetName="IndicatorScale" Storyboard.TargetProperty="ScaleY" To="0.15" Duration="0:0:0.1"/>
+                                            <DoubleAnimation Storyboard.TargetName="ItemShift" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.13">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 次级操作按钮样式（悬浮微浮亮边 + 按压回弹） -->
+        <Style x:Key="ActionButtonStyle" TargetType="Button">
+            <Setter Property="Foreground" Value="#F0F4F8"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <ScaleTransform x:Name="HoverScale" ScaleX="1" ScaleY="1"/>
+                            </Grid.RenderTransform>
+                            <Border x:Name="Bd"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="7"
+                                    Padding="{TemplateBinding Padding}"
+                                    RenderTransformOrigin="0.5,0.5">
+                                <Border.Background>
+                                    <SolidColorBrush Color="#24FFFFFF"/>
+                                </Border.Background>
+                                <Border.BorderBrush>
+                                    <SolidColorBrush Color="#2CFFFFFF"/>
+                                </Border.BorderBrush>
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="Scale" ScaleX="1" ScaleY="1"/>
+                                </Border.RenderTransform>
+                                <ContentPresenter/>
+                            </Border>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)" To="#3AFFFFFF" Duration="0:0:0.11"/>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#664CC2FF" Duration="0:0:0.11"/>
+                                            <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.02" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.02" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)" To="#24FFFFFF" Duration="0:0:0.11"/>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.BorderBrush).(SolidColorBrush.Color)" To="#2CFFFFFF" Duration="0:0:0.11"/>
+                                            <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.13"/>
+                                            <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.13"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleX" To="0.96" Duration="0:0:0.06"/>
+                                            <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleY" To="0.96" Duration="0:0:0.06"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.3"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.14">
+                                                <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.3"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Win11 深色 Fluent 右键菜单样式（带弹出淡入下滑动画） -->
+        <Style x:Key="FluentMenuSeparatorStyle" TargetType="Separator">
+            <Setter Property="Height" Value="1"/>
+            <Setter Property="Margin" Value="8,4"/>
+            <Setter Property="Background" Value="#383E48"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Separator">
+                        <Border Height="1" Background="{TemplateBinding Background}"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="FluentMenuItemStyle" TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#EEF1F6"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="Margin" Value="4,1"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Border x:Name="Bd" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <Border.Background>
+                                <SolidColorBrush Color="Transparent"/>
+                            </Border.Background>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="22"/>
+                                    <ColumnDefinition Width="*" MinWidth="130"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <ContentPresenter Grid.Column="0" ContentSource="Icon" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                                <ContentPresenter Grid.Column="1" ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                                <TextBlock Grid.Column="2" Text="{TemplateBinding InputGestureText}" Foreground="#8E96A3" FontSize="11" Margin="18,0,0,0" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)" To="#363C46" Duration="0:0:0.08"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <ColorAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="(Border.Background).(SolidColorBrush.Color)" To="Transparent" Duration="0:0:0.08"/>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="FluentContextMenuStyle" TargetType="ContextMenu">
+            <Setter Property="Background" Value="#FA22262E"/>
+            <Setter Property="BorderBrush" Value="#48FFFFFF"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="HasDropShadow" Value="True"/>
+            <Setter Property="Padding" Value="0,4"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border x:Name="MenuCard"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="8"
+                                Padding="{TemplateBinding Padding}"
+                                Opacity="0">
+                            <Border.RenderTransform>
+                                <TranslateTransform x:Name="MenuTranslate" Y="-8"/>
+                            </Border.RenderTransform>
+                            <Border.Triggers>
+                                <EventTrigger RoutedEvent="Loaded">
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="MenuCard" Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.13"/>
+                                            <DoubleAnimation Storyboard.TargetName="MenuTranslate" Storyboard.TargetProperty="Y" From="-8" To="0" Duration="0:0:0.16">
+                                                <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </EventTrigger>
+                            </Border.Triggers>
+                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <!-- 外层真透明玻璃承载容器（带鼠标跟随光晕、呼吸缩放及玻璃高光层） -->
+    <Border x:Name="RootCard"
+            Margin="0"
+            Background="#8A181C24"
+            BorderBrush="#3EFFFFFF"
+            BorderThickness="1"
+            CornerRadius="14"
+            RenderTransformOrigin="0.5,1.0"
+            MouseEnter="RootCard_MouseEnter"
+            MouseLeave="RootCard_MouseLeave"
+            PreviewMouseMove="RootCard_PreviewMouseMove">
+        <Border.RenderTransform>
+            <TransformGroup>
+                <ScaleTransform x:Name="RootScale" ScaleX="1" ScaleY="1"/>
+                <TranslateTransform x:Name="RootTranslate" Y="0"/>
+            </TransformGroup>
+        </Border.RenderTransform>
+
+        <Grid>
+            <!-- 玻璃折射高光叠层 -->
+            <Border x:Name="GlassSheenBorder"
+                    CornerRadius="11"
+                    BorderThickness="1,1,0,0"
+                    Opacity="0.45"
+                    IsHitTestVisible="False">
+                <Border.BorderBrush>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                        <GradientStop Color="#99FFFFFF" Offset="0.0"/>
+                        <GradientStop Color="#2CFFFFFF" Offset="0.42"/>
+                        <GradientStop Color="#06FFFFFF" Offset="1.0"/>
+                    </LinearGradientBrush>
+                </Border.BorderBrush>
+                <Border.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0.75,0.55">
+                        <GradientStop Color="#26FFFFFF" Offset="0.0"/>
+                        <GradientStop Color="#08FFFFFF" Offset="0.4"/>
+                        <GradientStop Color="#00FFFFFF" Offset="0.8"/>
+                    </LinearGradientBrush>
+                </Border.Background>
+            </Border>
+
+            <!-- 全局鼠标跟随 Fluent 光晕（Reveal Spotlight） -->
+            <Canvas IsHitTestVisible="False" ClipToBounds="True">
+                <Ellipse x:Name="PointerGlow"
+                         Width="340"
+                         Height="340"
+                         Opacity="0"
+                         IsHitTestVisible="False">
+                    <Ellipse.RenderTransform>
+                        <TranslateTransform x:Name="PointerGlowTransform" X="-170" Y="-170"/>
+                    </Ellipse.RenderTransform>
+                    <Ellipse.Fill>
+                        <RadialGradientBrush>
+                            <GradientStop Color="#224CC2FF" Offset="0.0"/>
+                            <GradientStop Color="#1070A8FF" Offset="0.48"/>
+                            <GradientStop Color="#004CC2FF" Offset="1.0"/>
+                        </RadialGradientBrush>
+                    </Ellipse.Fill>
+                </Ellipse>
+            </Canvas>
+
+            <Grid Margin="18,16,18,12">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- 1. 顶部 Win11 Fluent 搜索框 -->
+                <Border x:Name="SearchBoxBorder"
+                        Grid.Row="0"
+                        Background="#7A232833"
+                        BorderBrush="#44FFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Height="46"
+                        ClipToBounds="True">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="SearchBarTranslate" Y="0"/>
+                    </Border.RenderTransform>
+                    <Grid>
+                        <Grid Margin="8,0,8,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- 返回 / 打开开始菜单按钮 -->
+                            <Button x:Name="BackToStartButton"
+                                    Grid.Column="0"
+                                    Style="{StaticResource IconBtnStyle}"
+                                    Margin="0,0,4,0"
+                                    Click="BackToStartButton_Click"
+                                    ToolTip="返回 / 打开开始菜单 (Alt+←)">
+                                <TextBlock x:Name="BackToStartGlyph"
+                                           Text="&#xE80A;"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="13.5"/>
+                            </Button>
+
+                            <TextBlock Grid.Column="1"
+                                       Text="&#xE721;"
+                                       FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                       FontSize="16"
+                                       Foreground="#4CC2FF"
+                                       VerticalAlignment="Center"
+                                       Margin="2,0,10,0"/>
+
+                            <Grid Grid.Column="2">
+                                <TextBlock x:Name="PlaceholderText"
+                                           Text="搜索应用、文件、系统设置或输入数学算式（支持拼音首字母）..."
+                                           Foreground="#9AA3B2"
+                                           FontSize="14.5"
+                                           VerticalAlignment="Center"
+                                           IsHitTestVisible="False"/>
+                                <TextBox x:Name="SearchBox"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         Foreground="#FFFFFF"
+                                         CaretBrush="#4CC2FF"
+                                         FontSize="14.5"
+                                         VerticalContentAlignment="Center"
+                                         TextChanged="SearchBox_TextChanged"
+                                         GotKeyboardFocus="SearchBox_GotKeyboardFocus"
+                                         LostKeyboardFocus="SearchBox_LostKeyboardFocus"/>
+                            </Grid>
+
+                            <!-- Everything 状态徽章 -->
+                            <Border x:Name="EngineBadge"
+                                    Grid.Column="3"
+                                    Background="#36FFFFFF"
+                                    CornerRadius="10"
+                                    Padding="9,4"
+                                    Margin="6,0"
+                                    VerticalAlignment="Center"
+                                    Cursor="Hand"
+                                    MouseLeftButtonUp="EngineBadge_Click"
+                                    ToolTip="点击检查或启用 Everything 秒搜引擎">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse x:Name="EngineBadgeDot" Width="6" Height="6" Fill="#B4BCC8" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="EngineBadgeText"
+                                               Text="原生目录索引"
+                                               FontSize="11"
+                                               Foreground="#CFD6E0"/>
+                                </StackPanel>
+                            </Border>
+
+                            <Button x:Name="ClearButton"
+                                    Grid.Column="4"
+                                    Style="{StaticResource IconBtnStyle}"
+                                    Visibility="Collapsed"
+                                    Click="ClearButton_Click"
+                                    ToolTip="清空搜索内容">
+                                <TextBlock Text="&#xE711;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12"/>
+                            </Button>
+
+                            <!-- 一键换肤按钮 -->
+                            <Button x:Name="SkinButton"
+                                    Grid.Column="5"
+                                    Style="{StaticResource IconBtnStyle}"
+                                    Margin="2,0"
+                                    Click="SkinButton_Click"
+                                    ToolTip="切换皮肤（亚克力磨砂 / 毛玻璃云母 / 液态透明玻璃 / 极光 / 极简透明 / 深邃暗夜）">
+                                <TextBlock Text="&#xE790;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"/>
+                            </Button>
+
+                            <Button x:Name="SettingsButton"
+                                    Grid.Column="6"
+                                    Style="{StaticResource IconBtnStyle}"
+                                    Click="SettingsButton_Click"
+                                    ToolTip="打开 WinSearchX 设置">
+                                <TextBlock Text="&#xE713;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"/>
+                            </Button>
+                        </Grid>
+
+                        <!-- Win11 底部居中弹性展开三段流光聚焦蓝线 -->
+                        <Border x:Name="FocusAccentBar"
+                                Height="2.5"
+                                VerticalAlignment="Bottom"
+                                RenderTransformOrigin="0.5,0.5">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                                    <GradientStop Color="#38BDF8" Offset="0"/>
+                                    <GradientStop Color="#60A5FA" Offset="0.5"/>
+                                    <GradientStop Color="#A78BFA" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                            <Border.RenderTransform>
+                                <ScaleTransform x:Name="FocusAccentScale" ScaleX="1" ScaleY="1"/>
+                            </Border.RenderTransform>
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- 2. 分类过滤栏 -->
+                <Grid x:Name="FilterRowContainer" Grid.Row="1" Margin="2,11,2,9">
+                    <Grid.RenderTransform>
+                        <TranslateTransform x:Name="FilterRowTranslate" Y="0"/>
+                    </Grid.RenderTransform>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Orientation="Horizontal">
+                        <RadioButton x:Name="TabAll" Content="全部" Style="{StaticResource FilterPillStyle}" IsChecked="True" Tag="All" Checked="FilterTab_Checked"/>
+                        <RadioButton x:Name="TabApp" Content="应用" Style="{StaticResource FilterPillStyle}" Tag="App" Checked="FilterTab_Checked"/>
+                        <RadioButton x:Name="TabFile" Content="文件" Style="{StaticResource FilterPillStyle}" Tag="File" Checked="FilterTab_Checked"/>
+                        <RadioButton x:Name="TabSetting" Content="设置" Style="{StaticResource FilterPillStyle}" Tag="Setting" Checked="FilterTab_Checked"/>
+                        <RadioButton x:Name="TabCommand" Content="命令" Style="{StaticResource FilterPillStyle}" Tag="Command" Checked="FilterTab_Checked"/>
+                    </StackPanel>
+
+                    <TextBlock x:Name="SectionHeaderText"
+                               Grid.Column="1"
+                               Text="常用推荐"
+                               Foreground="#9AA3B2"
+                               FontSize="12"
+                               VerticalAlignment="Center"/>
+                </Grid>
+
+                <!-- 3. 双栏结果列表 + 右侧预览面板 -->
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.12*"/>
+                        <ColumnDefinition Width="12"/>
+                        <ColumnDefinition Width="0.95*"/>
+                    </Grid.ColumnDefinitions>
+
+                    <!-- 左侧结果列表（含像素级惯性滚动 + 上下动态流光边缘） -->
+                    <Grid Grid.Column="0" ClipToBounds="True">
+                        <ListBox x:Name="ResultsList"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 ScrollViewer.CanContentScroll="False"
+                                 ItemContainerStyle="{StaticResource ResultItemStyle}"
+                                 SelectionChanged="ResultsList_SelectionChanged"
+                                 MouseDoubleClick="ResultsList_MouseDoubleClick"
+                                 PreviewMouseRightButtonDown="ResultsList_PreviewMouseRightButtonDown"
+                                 PreviewMouseWheel="ResultsList_PreviewMouseWheel">
+                            <ListBox.RenderTransform>
+                                <TranslateTransform x:Name="ResultsListTranslate" Y="0"/>
+                            </ListBox.RenderTransform>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="38"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <!-- 图标底座卡片（跟随皮肤动态更新 + 悬浮弹性放大） -->
+                                        <Border Grid.Column="0"
+                                                Width="34"
+                                                Height="34"
+                                                Background="{DynamicResource WinSearchX_ItemTileBrush}"
+                                                CornerRadius="8"
+                                                VerticalAlignment="Center"
+                                                HorizontalAlignment="Left"
+                                                RenderTransformOrigin="0.5,0.5">
+                                            <Border.RenderTransform>
+                                                <ScaleTransform ScaleX="1" ScaleY="1"/>
+                                            </Border.RenderTransform>
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                                            <DataTrigger.EnterActions>
+                                                                <BeginStoryboard>
+                                                                    <Storyboard>
+                                                                        <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1.09" Duration="0:0:0.16">
+                                                                            <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.35"/></DoubleAnimation.EasingFunction>
+                                                                        </DoubleAnimation>
+                                                                        <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1.09" Duration="0:0:0.16">
+                                                                            <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.35"/></DoubleAnimation.EasingFunction>
+                                                                        </DoubleAnimation>
+                                                                    </Storyboard>
+                                                                </BeginStoryboard>
+                                                            </DataTrigger.EnterActions>
+                                                            <DataTrigger.ExitActions>
+                                                                <BeginStoryboard>
+                                                                    <Storyboard>
+                                                                        <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleX)" To="1" Duration="0:0:0.14"/>
+                                                                        <DoubleAnimation Storyboard.TargetProperty="(UIElement.RenderTransform).(ScaleTransform.ScaleY)" To="1" Duration="0:0:0.14"/>
+                                                                    </Storyboard>
+                                                                </BeginStoryboard>
+                                                            </DataTrigger.ExitActions>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
+                                            <Grid>
+                                                <Image Source="{Binding Icon}" Width="22" Height="22" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                <TextBlock Text="{Binding Glyph}"
+                                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                           FontSize="17"
+                                                           Foreground="#4CC2FF"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Icon}" Value="{x:Null}">
+                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                            </Grid>
+                                        </Border>
+
+                                        <!-- 主副标题 -->
+                                        <StackPanel Grid.Column="1" Margin="8,0,8,0" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Title}"
+                                                       Foreground="#F5F7FA"
+                                                       FontSize="13.5"
+                                                       FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding Subtitle}"
+                                                       Foreground="#A4AEBC"
+                                                       FontSize="11.5"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       Margin="0,2,0,0"/>
+                                        </StackPanel>
+
+                                        <!-- 分类小标签 -->
+                                        <Border Grid.Column="2"
+                                                Background="#24FFFFFF"
+                                                BorderBrush="#2CFFFFFF"
+                                                BorderThickness="1"
+                                                CornerRadius="6"
+                                                Padding="7,2"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding CategoryLabel}"
+                                                       Foreground="#C4CDD8"
+                                                       FontSize="10.5"/>
+                                        </Border>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <!-- 顶部滚动流光边缘 -->
+                        <Border x:Name="ScrollTopGlow"
+                                Height="18"
+                                VerticalAlignment="Top"
+                                Opacity="0"
+                                IsHitTestVisible="False">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                    <GradientStop Color="#444CC2FF" Offset="0.0"/>
+                                    <GradientStop Color="#124CC2FF" Offset="0.5"/>
+                                    <GradientStop Color="#004CC2FF" Offset="1.0"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+
+                        <!-- 底部滚动流光边缘 -->
+                        <Border x:Name="ScrollBottomGlow"
+                                Height="20"
+                                VerticalAlignment="Bottom"
+                                Opacity="0"
+                                IsHitTestVisible="False">
+                            <Border.Background>
+                                <LinearGradientBrush StartPoint="0,1" EndPoint="0,0">
+                                    <GradientStop Color="#484CC2FF" Offset="0.0"/>
+                                    <GradientStop Color="#144CC2FF" Offset="0.5"/>
+                                    <GradientStop Color="#004CC2FF" Offset="1.0"/>
+                                </LinearGradientBrush>
+                            </Border.Background>
+                        </Border>
+                    </Grid>
+
+                    <!-- 右侧详情与快捷动作面板 -->
+                    <Border x:Name="PreviewCardBorder"
+                            Grid.Column="2"
+                            Background="#5E232833"
+                            BorderBrush="#36FFFFFF"
+                            BorderThickness="1"
+                            CornerRadius="10"
+                            Padding="18,16">
+                        <Border.RenderTransform>
+                            <TranslateTransform x:Name="PreviewCardTranslate" X="0"/>
+                        </Border.RenderTransform>
+                        <Grid x:Name="PreviewPanel">
+                            <StackPanel x:Name="EmptyPreviewHint"
+                                        VerticalAlignment="Center"
+                                        HorizontalAlignment="Center"
+                                        Visibility="Collapsed">
+                                <TextBlock Text="&#xE721;"
+                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                           FontSize="38"
+                                           Foreground="#6B7484"
+                                           HorizontalAlignment="Center"/>
+                                <TextBlock Text="输入关键词开始搜索"
+                                           Foreground="#9AA3B2"
+                                           FontSize="13"
+                                           Margin="0,10,0,0"
+                                           HorizontalAlignment="Center"/>
+                            </StackPanel>
+
+                            <ScrollViewer x:Name="DetailScroll" VerticalScrollBarVisibility="Auto">
+                                <StackPanel x:Name="DetailContentPanel">
+                                    <StackPanel.RenderTransform>
+                                        <TranslateTransform x:Name="DetailTranslate" X="0"/>
+                                    </StackPanel.RenderTransform>
+
+                                    <!-- 大图标圆角卡片与标题（支持悬浮微浮） -->
+                                    <StackPanel HorizontalAlignment="Center" Margin="0,4,0,14">
+                                        <Border x:Name="PreviewIconBorder"
+                                                Width="64"
+                                                Height="64"
+                                                Background="{DynamicResource WinSearchX_ItemTileBrush}"
+                                                BorderBrush="#42FFFFFF"
+                                                BorderThickness="1"
+                                                CornerRadius="14"
+                                                HorizontalAlignment="Center"
+                                                Margin="0,0,0,10"
+                                                RenderTransformOrigin="0.5,0.5"
+                                                MouseEnter="PreviewIconBorder_MouseEnter"
+                                                MouseLeave="PreviewIconBorder_MouseLeave">
+                                            <Border.RenderTransform>
+                                                <TransformGroup>
+                                                    <ScaleTransform x:Name="PreviewIconScale" ScaleX="1" ScaleY="1"/>
+                                                    <TranslateTransform x:Name="PreviewIconTranslate" Y="0"/>
+                                                </TransformGroup>
+                                            </Border.RenderTransform>
+                                            <Grid>
+                                                <Image x:Name="PreviewImage" Width="40" Height="40" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                <TextBlock x:Name="PreviewGlyph"
+                                                           FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                           FontSize="32"
+                                                           Foreground="#4CC2FF"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center"/>
+                                            </Grid>
+                                        </Border>
+                                        <TextBlock x:Name="PreviewTitle"
+                                                   Foreground="#FFFFFF"
+                                                   FontSize="16.5"
+                                                   FontWeight="SemiBold"
+                                                   TextAlignment="Center"
+                                                   TextWrapping="Wrap"/>
+                                        <Border Background="#381E527D"
+                                                BorderBrush="#554CC2FF"
+                                                BorderThickness="1"
+                                                CornerRadius="10"
+                                                Padding="10,2.5"
+                                                Margin="0,8,0,0"
+                                                HorizontalAlignment="Center">
+                                            <TextBlock x:Name="PreviewCategory"
+                                                       Foreground="#7CE0FF"
+                                                       FontSize="11"/>
+                                        </Border>
+                                    </StackPanel>
+
+                                    <Separator Background="#30FFFFFF" Margin="0,0,0,14"/>
+
+                                    <!-- 主操作按钮（Win11 强调渐变蓝，带悬浮微放大与弹性按压回弹） -->
+                                    <Button x:Name="PrimaryActionButton"
+                                            Foreground="#FFFFFF"
+                                            BorderThickness="0"
+                                            Padding="14,9"
+                                            Margin="0,0,0,8"
+                                            Cursor="Hand"
+                                            Click="PrimaryActionButton_Click">
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Grid RenderTransformOrigin="0.5,0.5">
+                                                    <Grid.RenderTransform>
+                                                        <ScaleTransform x:Name="HoverScale" ScaleX="1" ScaleY="1"/>
+                                                    </Grid.RenderTransform>
+                                                    <Border x:Name="Bd" CornerRadius="7" Padding="{TemplateBinding Padding}" RenderTransformOrigin="0.5,0.5">
+                                                        <Border.RenderTransform>
+                                                            <ScaleTransform x:Name="Scale" ScaleX="1" ScaleY="1"/>
+                                                        </Border.RenderTransform>
+                                                        <Border.Background>
+                                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                                                <GradientStop Color="#0078D4" Offset="0"/>
+                                                                <GradientStop Color="#1890EC" Offset="1"/>
+                                                            </LinearGradientBrush>
+                                                        </Border.Background>
+                                                        <Grid>
+                                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                                <TextBlock Text="&#xE8A7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                                <TextBlock Text="打开 / 执行" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center"/>
+                                                            </StackPanel>
+                                                            <Border Background="#26FFFFFF" CornerRadius="4" Padding="6,2" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                                                <TextBlock Text="Enter" FontSize="10.5" Foreground="#E6F4FF"/>
+                                                            </Border>
+                                                        </Grid>
+                                                    </Border>
+                                                </Grid>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Trigger.EnterActions>
+                                                            <BeginStoryboard>
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="Opacity" To="0.92" Duration="0:0:0.1"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1.02" Duration="0:0:0.14">
+                                                                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                                                    </DoubleAnimation>
+                                                                    <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1.02" Duration="0:0:0.14">
+                                                                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                                                    </DoubleAnimation>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </Trigger.EnterActions>
+                                                        <Trigger.ExitActions>
+                                                            <BeginStoryboard>
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetName="Bd" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.1"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.13"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="HoverScale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.13"/>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </Trigger.ExitActions>
+                                                    </Trigger>
+                                                    <Trigger Property="IsPressed" Value="True">
+                                                        <Trigger.EnterActions>
+                                                            <BeginStoryboard>
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleX" To="0.96" Duration="0:0:0.06"/>
+                                                                    <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleY" To="0.96" Duration="0:0:0.06"/>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </Trigger.EnterActions>
+                                                        <Trigger.ExitActions>
+                                                            <BeginStoryboard>
+                                                                <Storyboard>
+                                                                    <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleX" To="1" Duration="0:0:0.15">
+                                                                        <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.3"/></DoubleAnimation.EasingFunction>
+                                                                    </DoubleAnimation>
+                                                                    <DoubleAnimation Storyboard.TargetName="Scale" Storyboard.TargetProperty="ScaleY" To="1" Duration="0:0:0.15">
+                                                                        <DoubleAnimation.EasingFunction><BackEase EasingMode="EaseOut" Amplitude="0.3"/></DoubleAnimation.EasingFunction>
+                                                                    </DoubleAnimation>
+                                                                </Storyboard>
+                                                            </BeginStoryboard>
+                                                        </Trigger.ExitActions>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
+                                    </Button>
+
+                                    <!-- 次级操作列表 -->
+                                    <ItemsControl x:Name="SecondaryActionsList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Button Style="{StaticResource ActionButtonStyle}" Click="SecondaryAction_Click" Tag="{Binding}">
+                                                    <Grid>
+                                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Glyph}" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="12.5" Foreground="#4CC2FF" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                                            <TextBlock Text="{Binding Title}" FontSize="12.5" VerticalAlignment="Center"/>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding ShortcutHint}" FontSize="11" Foreground="#A4AEBC" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                    </Grid>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <!-- 元数据信息 -->
+                                    <ItemsControl x:Name="DetailFieldsList" Margin="0,8,0,0">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="0,0,0,8">
+                                                    <TextBlock Text="{Binding Key}" Foreground="#98A2B2" FontSize="11"/>
+                                                    <TextBlock Text="{Binding Value}" Foreground="#E2E8F0" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </ScrollViewer>
+                        </Grid>
+                    </Border>
+                </Grid>
+
+                <!-- 4. 底部快捷键提示栏与切肤提示徽章 -->
+                <Grid Grid.Row="3" Margin="4,10,4,0">
+                    <TextBlock x:Name="StatusFooterText"
+                               Text="↑↓ 选择  ·  Enter 打开  ·  右键 更多操作  ·  Tab 切分类  ·  Esc 关闭"
+                               Foreground="#98A2B2"
+                               FontSize="11.5"
+                               VerticalAlignment="Center"
+                               HorizontalAlignment="Left"/>
+
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Border x:Name="SkinToastBadge"
+                                Background="#481E527D"
+                                BorderBrush="#884CC2FF"
+                                BorderThickness="1"
+                                CornerRadius="8"
+                                Padding="8,2"
+                                Margin="0,0,10,0"
+                                Opacity="0"
+                                IsHitTestVisible="False">
+                            <TextBlock x:Name="SkinToastText"
+                                       Text="已切换：亚克力磨砂"
+                                       Foreground="#B8EEFF"
+                                       FontSize="11"/>
+                        </Border>
+                        <TextBlock x:Name="SkinLabelFooter"
+                                   Text="WinSearchX"
+                                   Foreground="#8A94A6"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

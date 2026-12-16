@@ -1,0 +1,18 @@
+# .NET 构建产物与临时文件
+bin/
+obj/
+out/
+publish/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.idea/
+.vscode/
+*.log
+*.tmp
+*.bak
+TestResults/
+packages/
+artifacts/
