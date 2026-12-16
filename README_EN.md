@@ -4,6 +4,12 @@
 
 A lightweight, pure native, **zero-WebView2 Windows 11 search replacement** licensed under MIT.
 
+## Download & Install
+
+Grab the latest binaries from **[GitHub Releases](https://github.com/taoXIANGWEI/WinSearchX/releases/latest)**:
+- **`WinSearchX-v*-win-x64-Setup.exe` (Recommended · Standard Installer)**: Modern Windows setup wizard supporting per-user (non-admin) installation, desktop shortcut, and launch-at-startup option.
+- **`WinSearchX-v*-win-x64-Portable.zip` (Portable Single-File Edition)**: Self-contained with .NET 6 runtime bundled—just extract and run `WinSearchX.exe` without installing any runtime.
+
 ## Why WinSearchX?
 
 The built-in Windows 11 search host (`SearchHost.exe`) relies heavily on Microsoft Edge WebView2 running inside an AppContainer sandbox along with Crashpad pipes. On certain Windows 11 builds (such as 26H2 Build 26300) or in enterprise environments with Data Loss Prevention (DLP) / encryption drivers injecting user-mode hooks, the WebView2 sandbox child processes can deadlock—leaving users with a **blank search popup, an endlessly spinning top progress bar, and an unresponsive input box**.

@@ -4,6 +4,12 @@
 
 轻量级、纯原生、零 WebView2 依赖的 **Windows 11 搜索替代工具**（MIT 开源协议）。
 
+## 下载与安装
+
+前往 **[GitHub Releases 最新版本页面](https://github.com/taoXIANGWEI/WinSearchX/releases/latest)** 下载：
+- **`WinSearchX-v*-win-x64-Setup.exe`（推荐 · 标准安装包）**：图形化安装向导，支持无管理员权限安装、自动配置桌面快捷方式及随 Windows 开机自启。
+- **`WinSearchX-v*-win-x64-Portable.zip`（绿色免安装单文件版）**：已内置 .NET 6 运行时，无需安装额外运行库，解压直接运行 `WinSearchX.exe`。
+
 ## 为什么开发 WinSearchX？
 
 Windows 11 原生搜索（`SearchHost.exe`）重度依赖运行在 AppContainer 沙箱内的 Microsoft Edge WebView2 与 Crashpad 管道。在部分系统版本（例如 Windows 11 26H2 Build 26300）或存在企业防泄密（DLP）/ 加密驱动等安全钩子（Hook）注入的环境下，WebView2 沙箱子进程极易发生阻塞与管道死锁——具体表现为 **搜索弹窗长期空白黑屏、顶部蓝色进度条无限转圈、甚至无法接收输入**。

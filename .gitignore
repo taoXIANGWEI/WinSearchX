@@ -16,3 +16,4 @@ publish/
 TestResults/
 packages/
 artifacts/
+dist/

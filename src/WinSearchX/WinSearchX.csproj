@@ -13,7 +13,7 @@
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
     <AssemblyName>WinSearchX</AssemblyName>
     <RootNamespace>WinSearchX</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Authors>WinSearchX Contributors</Authors>
     <Description>轻量级原生 Windows 11 桌面与任务栏搜索替代工具，零 WebView2 依赖，支持拼音首字母、Everything 秒搜、系统设置与计算器。</Description>
   </PropertyGroup>

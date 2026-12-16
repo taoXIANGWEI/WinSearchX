@@ -1,0 +1,140 @@
+name: Build and Release WinSearchX
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v0.2.0)'
+        required: true
+        default: 'v0.2.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 6 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '6.0.x'
+
+      - name: Resolve version and tag
+        shell: pwsh
+        run: |
+          $tag = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { "${{ github.event.inputs.tag }}" } else { "$env:GITHUB_REF_NAME" }
+          if (-not $tag.StartsWith("v")) { $tag = "v$tag" }
+          $ver = $tag.TrimStart("v")
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Tag=$tag Version=$ver"
+
+      - name: Build and run self-tests
+        shell: pwsh
+        run: |
+          dotnet build WinSearchX.sln -c Release
+          dotnet run --project tests/WinSearchX.SelfTest/WinSearchX.SelfTest.csproj -c Release --no-build
+
+      - name: Publish self-contained single-file portable package
+        shell: pwsh
+        run: |
+          $portableDir = Join-Path $PWD "dist/portable"
+          New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+          dotnet publish src/WinSearchX/WinSearchX.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -p:Version="$env:APP_VERSION" `
+            -o $portableDir
+
+          Copy-Item LICENSE, README.md, README_EN.md -Destination $portableDir -Force
+          $zipPath = Join-Path $PWD "dist/WinSearchX-$($env:RELEASE_TAG)-win-x64-Portable.zip"
+          Compress-Archive -Path "$portableDir/*" -DestinationPath $zipPath -Force
+
+      - name: Build Inno Setup installer (.exe)
+        shell: pwsh
+        run: |
+          $iscc = @(
+            (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = @(
+              (Get-Command ISCC.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          }
+
+          if (-not $iscc) { throw "ISCC.exe not found after installation." }
+          $pubDir = Join-Path $PWD "dist/portable"
+          $outDir = Join-Path $PWD "dist"
+          & $iscc "/DAppVersion=$env:APP_VERSION" "/DAppTag=$env:RELEASE_TAG" "/DPublishDir=$pubDir" "/DOutputDir=$outDir" "installer\WinSearchX.iss"
+
+      - name: Generate SHA-256 checksums and release notes
+        shell: pwsh
+        run: |
+          $tag = $env:RELEASE_TAG
+          $setupName = "WinSearchX-$tag-win-x64-Setup.exe"
+          $zipName = "WinSearchX-$tag-win-x64-Portable.zip"
+
+          $lines = @($setupName, $zipName) | ForEach-Object {
+            $p = Join-Path $PWD "dist/$_"
+            $hash = (Get-FileHash -Path $p -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $_"
+          }
+          $lines | Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding utf8
+
+          @"
+          ## WinSearchX $tag
+
+          轻量级、纯原生、零 WebView2 依赖的 **Windows 11 搜索替代工具**（MIT 开源协议）。
+          Lightweight, pure-native, zero-WebView2 **Windows 11 Search replacement** (MIT License).
+
+          ### 下载说明 / Downloads
+          - **\`$setupName\`** — Windows 安装向导（支持免管理员权限安装、桌面快捷方式与开机自启配置）。
+            Standard Windows installer (supports non-admin per-user install, desktop shortcut, and startup option).
+          - **\`$zipName\`** — 自包含单文件绿色免安装版（内置 .NET 6 运行时，解压即用）。
+            Self-contained single-file portable package (includes .NET 6 runtime, no installation required).
+          - **\`SHA256SUMS.txt\`** — 安装包与压缩包 SHA-256 校验值。
+
+          ### 核心特性摘要 / Highlights
+          - **零 WebView2 & 零系统注入**：解决 Win11 原生搜索在企业 DLP / 加密钩子环境下的白屏、卡死转圈问题。
+          - **全面入口接管**：支持 \`Win + S\`、开始菜单顶部搜索栏点击前置拦截（支持 \`Alt + ←\` 返回开始菜单）、以及任务栏搜索图标/框接管。
+          - **6 套原生玻璃皮肤 & 实时透明度**：亚克力磨砂 / 毛玻璃云母 / 液态透明玻璃 / 极光幻彩玻璃 / 极简透明 / 深邃暗夜 + 15%~100% 滑块调透。
+          - **Fluent 动态与惯性滚动**：鼠标跟随光晕、悬浮流光与图标微浮、像素级惯性滚动与边界果冻回弹。
+          - **Everything IPC 全盘秒搜 & 拼音首字母**：支持异步消息泵全盘检索、单汉字触发、KnownFolder 系统工具修复、内置计算器与丰富右键菜单。
+          "@ | Out-File -FilePath "dist/release-notes.md" -Encoding utf8
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $setup = "dist/WinSearchX-$tag-win-x64-Setup.exe"
+          $zip = "dist/WinSearchX-$tag-win-x64-Portable.zip"
+          $sums = "dist/SHA256SUMS.txt"
+
+          $exists = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $setup $zip $sums --clobber
+            gh release edit $tag --notes-file dist/release-notes.md --title "WinSearchX $tag"
+          } else {
+            gh release create $tag $setup $zip $sums --title "WinSearchX $tag" --notes-file dist/release-notes.md --latest
+          }
