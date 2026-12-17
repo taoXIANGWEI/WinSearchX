@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Media.Animation;
 using WinSearchX.Native;
 using WinSearchX.Services;
+using Brush = System.Windows.Media.Brush;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
 using MessageBox = System.Windows.MessageBox;
 using RadioButton = System.Windows.Controls.RadioButton;
@@ -10,24 +12,38 @@ using RadioButton = System.Windows.Controls.RadioButton;
 namespace WinSearchX.UI;
 
 /// <summary>
-/// WinSearchX 设置窗口逻辑（无边框深色 Fluent + 皮肤卡片 + 实时透明度调节）。
+/// WinSearchX 设置窗口逻辑（双栏左侧导航 + 内置实时迷你预览 + 主窗口同步预览与取消无痕回滚）。
 /// </summary>
 public partial class SettingsWindow : Window
 {
     private readonly ConfigService _config;
     private readonly Action _onSettingsApplied;
     private readonly Action _onRefreshApps;
+    private readonly Action<string?, double>? _onLivePreviewSkin;
+    private readonly Action<bool, Window>? _onToggleLivePreview;
+
     private string _selectedSkin = "Acrylic";
+    private string _originalSkin = "Acrylic";
+    private double _originalOpacity = 0.68;
+    private bool _saved;
     private bool _isLoading;
 
-    public SettingsWindow(ConfigService config, Action onSettingsApplied, Action onRefreshApps)
+    public SettingsWindow(
+        ConfigService config,
+        Action onSettingsApplied,
+        Action onRefreshApps,
+        Action<string?, double>? onLivePreviewSkin = null,
+        Action<bool, Window>? onToggleLivePreview = null)
     {
         _config = config;
         _onSettingsApplied = onSettingsApplied;
         _onRefreshApps = onRefreshApps;
+        _onLivePreviewSkin = onLivePreviewSkin;
+        _onToggleLivePreview = onToggleLivePreview;
 
         InitializeComponent();
         PreviewKeyDown += SettingsWindow_PreviewKeyDown;
+        Closed += SettingsWindow_Closed;
         LoadValues();
     }
 
@@ -37,16 +53,19 @@ public partial class SettingsWindow : Window
         try
         {
             var cfg = _config.Current;
+            _originalSkin = SkinService.GetPreset(cfg.Skin).Id;
+            _originalOpacity = Math.Clamp(cfg.BackgroundOpacity, 0.15, 1.0);
+            _selectedSkin = _originalSkin;
+
             ChkInterceptWinS.IsChecked = cfg.InterceptWinS;
             ChkAutoTakeoverSearch.IsChecked = cfg.AutoTakeoverSystemSearch;
             ChkTakeoverTaskbarSearch.IsChecked = cfg.TakeoverTaskbarSearch;
             ChkAutoAdaptSize.IsChecked = cfg.AutoAdaptStartMenuSize;
             ChkStartWithWindows.IsChecked = cfg.StartWithWindows;
 
-            _selectedSkin = SkinService.GetPreset(cfg.Skin).Id;
             SelectSkinCard(_selectedSkin);
 
-            int percent = (int)Math.Clamp(Math.Round(cfg.BackgroundOpacity * 100.0), 15, 100);
+            int percent = (int)Math.Clamp(Math.Round(_originalOpacity * 100.0), 15, 100);
             SliderOpacity.Value = percent;
             TxtOpacityPercent.Text = $"{percent}%";
 
@@ -68,6 +87,10 @@ public partial class SettingsWindow : Window
             CmbWebEngine.SelectedValue = cfg.WebSearchEngine;
             if (CmbWebEngine.SelectedIndex < 0) CmbWebEngine.SelectedIndex = 0;
 
+            CmbMaxFileResults.SelectedValue = cfg.MaxFileResults.ToString();
+            if (CmbMaxFileResults.SelectedIndex < 0) CmbMaxFileResults.SelectedIndex = 1;
+
+            UpdateMiniPreview();
             RefreshEverythingStatus();
         }
         finally
@@ -80,8 +103,8 @@ public partial class SettingsWindow : Window
     {
         RadioButton[] cards =
         {
-            CardSkinAcrylic, CardSkinMica, CardSkinLiquidGlass,
-            CardSkinAuroraGlass, CardSkinPureTransparent, CardSkinSolidDark
+            CardSkinAcrylic, CardSkinMica, CardSkinLiquidGlass, CardSkinAuroraGlass,
+            CardSkinFrostedWhite, CardSkinLightMica, CardSkinPureTransparent, CardSkinSolidDark
         };
         foreach (var card in cards)
         {
@@ -94,6 +117,68 @@ public partial class SettingsWindow : Window
         CardSkinAcrylic.IsChecked = true;
     }
 
+    private void UpdateMiniPreview()
+    {
+        if (MiniPreviewCard == null || SliderOpacity == null) return;
+
+        var preset = SkinService.GetPreset(_selectedSkin);
+        double op = Math.Clamp(SliderOpacity.Value / 100.0, 0.15, 1.0);
+        var theme = preset.BuildThemeBrushes(op);
+
+        MiniPreviewCard.Background = preset.CreateRootBrush(op);
+        MiniPreviewCard.BorderBrush = SkinPreset.CreateFrozenBrush(preset.RootBorderHex);
+
+        double boxMinAlpha = preset.IsLightTheme ? 0.62 : 0.24;
+        MiniPreviewSearchBar.Background = SkinPreset.CreateSurfaceBrush(preset.SearchBoxRgbHex, op, factor: 0.98, minAlpha: boxMinAlpha);
+        MiniPreviewSearchBar.BorderBrush = SkinPreset.CreateFrozenBrush(preset.SearchBoxBorderHex);
+
+        MiniPreviewSearchText.Foreground = theme["WSX_PlaceholderBrush"];
+        MiniPreviewRow1.Background = theme["WSX_SelectedItemBgBrush"];
+        MiniPreviewTitle.Foreground = theme["WSX_PrimaryTextBrush"];
+        MiniPreviewTitle.Text = $"{preset.DisplayName} · {(preset.IsLightTheme ? "浅色主题" : "深色主题")}";
+        MiniPreviewSub.Foreground = theme["WSX_AccentTextBrush"];
+        MiniPreviewSub.Text = $"{(int)Math.Round(op * 100)}%";
+    }
+
+    private void TriggerLivePreviewUpdate()
+    {
+        UpdateMiniPreview();
+        if (_isLoading) return;
+
+        double op = Math.Clamp(SliderOpacity.Value / 100.0, 0.15, 1.0);
+        _onLivePreviewSkin?.Invoke(_selectedSkin, op);
+    }
+
+    private void NavTab_Checked(object sender, RoutedEventArgs e)
+    {
+        if (PageAppearance == null || sender is not RadioButton rb || rb.Tag == null) return;
+
+        string tag = rb.Tag.ToString()!;
+        PageAppearance.Visibility = tag == "Appearance" ? Visibility.Visible : Visibility.Collapsed;
+        PageShortcuts.Visibility = tag == "Shortcuts" ? Visibility.Visible : Visibility.Collapsed;
+        PageSearch.Visibility = tag == "Search" ? Visibility.Visible : Visibility.Collapsed;
+        PageAbout.Visibility = tag == "About" ? Visibility.Visible : Visibility.Collapsed;
+
+        RightScroll?.ScrollToTop();
+
+        var dur = TimeSpan.FromMilliseconds(160);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        PageContainer.BeginAnimation(OpacityProperty, new DoubleAnimation(0.45, 1.0, dur));
+        PageSlideTransform.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, new DoubleAnimation(10.0, 0.0, dur) { EasingFunction = ease });
+    }
+
+    private void ChkLivePreviewMain_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_isLoading) return;
+        bool enable = ChkLivePreviewMain.IsChecked == true;
+        _onToggleLivePreview?.Invoke(enable, this);
+        if (enable)
+        {
+            double op = Math.Clamp(SliderOpacity.Value / 100.0, 0.15, 1.0);
+            _onLivePreviewSkin?.Invoke(_selectedSkin, op);
+        }
+    }
+
     private void SkinCard_Checked(object sender, RoutedEventArgs e)
     {
         if (sender is not RadioButton rb || rb.Tag == null) return;
@@ -102,12 +187,14 @@ public partial class SettingsWindow : Window
 
         var preset = SkinService.GetPreset(_selectedSkin);
         SliderOpacity.Value = Math.Clamp(Math.Round(preset.DefaultOpacity * 100.0), 15, 100);
+        TriggerLivePreviewUpdate();
     }
 
     private void SliderOpacity_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (TxtOpacityPercent == null) return;
         TxtOpacityPercent.Text = $"{(int)Math.Round(e.NewValue)}%";
+        TriggerLivePreviewUpdate();
     }
 
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -124,6 +211,15 @@ public partial class SettingsWindow : Window
         {
             Close();
             e.Handled = true;
+        }
+    }
+
+    private void SettingsWindow_Closed(object? sender, EventArgs e)
+    {
+        _onToggleLivePreview?.Invoke(false, this);
+        if (!_saved)
+        {
+            _onLivePreviewSkin?.Invoke(_originalSkin, _originalOpacity);
         }
     }
 
@@ -162,6 +258,33 @@ public partial class SettingsWindow : Window
         try
         {
             Process.Start(new ProcessStartInfo { FileName = "ms-settings:taskbar", UseShellExecute = true });
+        }
+        catch
+        {
+        }
+    }
+
+    private void BtnOpenGitHub_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo { FileName = "https://github.com/taoXIANGWEI/WinSearchX", UseShellExecute = true });
+        }
+        catch
+        {
+        }
+    }
+
+    private void BtnOpenConfigDir_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = _config.ConfigDirectory,
+                UseShellExecute = true
+            });
         }
         catch
         {
@@ -215,8 +338,13 @@ public partial class SettingsWindow : Window
             ? "Alt + S"
             : (CmbHotkey.SelectedValue?.ToString() ?? CmbHotkey.Text).Trim();
         cfg.WebSearchEngine = CmbWebEngine.SelectedValue?.ToString() ?? "Bing";
+        if (int.TryParse(CmbMaxFileResults.SelectedValue?.ToString(), out int maxFiles) && maxFiles is >= 10 and <= 200)
+        {
+            cfg.MaxFileResults = maxFiles;
+        }
 
         _config.ApplyStartupRegistry(ChkStartWithWindows.IsChecked == true);
+        _saved = true;
         _onSettingsApplied();
         Close();
     }

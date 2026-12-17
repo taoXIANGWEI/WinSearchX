@@ -39,6 +39,12 @@ public sealed class SearchEngine
 
     public void WarmUp() => Task.Run(() => _appProvider.RefreshIndex());
 
+    /// <summary>获取首页启动台常用应用网格数据。</summary>
+    public IReadOnlyList<SearchResult> GetPopularApps(int maxCount = 10) => _appProvider.GetPopularApps(maxCount);
+
+    /// <summary>获取首页启动台快捷系统工具。</summary>
+    public IReadOnlyList<SearchResult> GetQuickTools() => _settingsProvider.GetQuickTools();
+
     /// <summary>
     /// 空输入时返回首页推荐项目（常用应用 + 快捷系统工具）。
     /// </summary>

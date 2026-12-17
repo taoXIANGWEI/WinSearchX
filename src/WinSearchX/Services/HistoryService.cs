@@ -41,4 +41,10 @@ public sealed class HistoryService
             ? Math.Min(count * 18, 220)
             : 0;
     }
+
+    public void ClearRecentQueries()
+    {
+        _configService.Current.RecentQueries.Clear();
+        _configService.Save();
+    }
 }

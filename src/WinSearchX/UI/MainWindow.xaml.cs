@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -8,6 +9,7 @@ using WinSearchX.Models;
 using WinSearchX.Native;
 using WinSearchX.Services;
 using Brush = System.Windows.Media.Brush;
+using Button = System.Windows.Controls.Button;
 using Color = System.Windows.Media.Color;
 using ContextMenu = System.Windows.Controls.ContextMenu;
 using FontFamily = System.Windows.Media.FontFamily;
@@ -21,7 +23,7 @@ using Separator = System.Windows.Controls.Separator;
 namespace WinSearchX.UI;
 
 /// <summary>
-/// WinSearchX 主搜索面板窗口（Win11 原生磨砂/云母/液态玻璃 + Fluent 分层动效）。
+/// WinSearchX 主搜索面板窗口（Win11 Fluent 2 深浅双色玻璃、启动台、滑动胶囊与富媒体预览）。
 /// </summary>
 public partial class MainWindow : Window
 {
@@ -33,12 +35,16 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _searchCts;
     private CancellationTokenSource? _hideAnimCts;
     private CancellationTokenSource? _toastCts;
+    private CancellationTokenSource? _previewCts;
     private SearchCategory _activeFilter = SearchCategory.All;
     private DateTime _lastShownUtc = DateTime.MinValue;
     private bool _isInitializing = true;
     private bool _isContextMenuOpen;
     private bool _openedFromStartMenu;
     private bool _isHiding;
+    private bool _isLightTheme;
+    private bool _isLivePreviewMode;
+    private bool _forceResultsView;
     private string? _lastPreviewItemId;
     private double _targetTopDip;
     private ScrollViewer? _resultsScrollViewer;
@@ -67,6 +73,7 @@ public partial class MainWindow : Window
 
         PreviewKeyDown += MainWindow_PreviewKeyDown;
         Deactivated += MainWindow_Deactivated;
+        Loaded += (_, _) => UpdateTabPillPosition(GetActiveTab(), animate: false);
         SourceInitialized += (_, _) => ApplySkin(_config.Current.Skin, _config.Current.BackgroundOpacity, animate: false);
 
         _isInitializing = false;
@@ -74,38 +81,125 @@ public partial class MainWindow : Window
 
     public IntPtr Handle => new WindowInteropHelper(this).Handle;
 
+    private bool IsLaunchpadMode =>
+        !_forceResultsView &&
+        _activeFilter == SearchCategory.All &&
+        string.IsNullOrWhiteSpace(SearchBox.Text);
+
     /// <summary>
-    /// 实时应用皮肤预设与背景不透明度（0.15 ~ 1.0），透明模式下直接透出背后桌面内容。
+    /// 实时应用皮肤预设与背景不透明度（0.15 ~ 1.0），完整同步深浅双色语义画刷。
     /// </summary>
     public void ApplySkin(string? skinId, double? opacityOverride = null, bool animate = true)
     {
         var preset = SkinService.GetPreset(skinId);
         double op = Math.Clamp(opacityOverride ?? _config.Current.BackgroundOpacity, 0.15, 1.0);
+        _isLightTheme = preset.IsLightTheme;
+
+        foreach (var kv in preset.BuildThemeBrushes(op))
+        {
+            Resources[kv.Key] = kv.Value;
+        }
 
         RootCard.Background = preset.CreateRootBrush(op);
         RootCard.BorderBrush = SkinPreset.CreateFrozenBrush(preset.RootBorderHex);
         GlassSheenBorder.Opacity = preset.GlassSheenOpacity;
 
-        SearchBoxBorder.Background = SkinPreset.CreateSurfaceBrush(preset.SearchBoxRgbHex, op, factor: 1.05, minAlpha: 0.24);
+        double boxMinAlpha = preset.IsLightTheme ? 0.62 : 0.24;
+        double cardMinAlpha = preset.IsLightTheme ? 0.56 : 0.16;
+        SearchBoxBorder.Background = SkinPreset.CreateSurfaceBrush(preset.SearchBoxRgbHex, op, factor: preset.IsLightTheme ? 0.96 : 1.05, minAlpha: boxMinAlpha);
         SearchBoxBorder.BorderBrush = SkinPreset.CreateFrozenBrush(preset.SearchBoxBorderHex);
 
-        PreviewCardBorder.Background = SkinPreset.CreateSurfaceBrush(preset.PreviewCardRgbHex, op, factor: 0.85, minAlpha: 0.16);
+        PreviewCardBorder.Background = SkinPreset.CreateSurfaceBrush(preset.PreviewCardRgbHex, op, factor: preset.IsLightTheme ? 0.92 : 0.85, minAlpha: cardMinAlpha);
         PreviewCardBorder.BorderBrush = SkinPreset.CreateFrozenBrush(preset.PreviewCardBorderHex);
 
         FocusAccentBar.Background = preset.CreateAccentGradientBrush();
-        Resources["WinSearchX_ItemTileBrush"] = SkinPreset.CreateSurfaceBrush(preset.ItemTileRgbHex, op, factor: 1.12, minAlpha: 0.28);
+
+        // 更新光标跟随光晕色调，适配深浅双色
+        if (preset.IsLightTheme)
+        {
+            PointerGlowStop0.Color = Color.FromArgb(0x28, 0x00, 0x78, 0xD4);
+            PointerGlowStop1.Color = Color.FromArgb(0x10, 0x38, 0xBD, 0xF8);
+            PointerGlowStop2.Color = Color.FromArgb(0x00, 0x00, 0x78, 0xD4);
+        }
+        else
+        {
+            PointerGlowStop0.Color = Color.FromArgb(0x24, 0x4C, 0xC2, 0xFF);
+            PointerGlowStop1.Color = Color.FromArgb(0x10, 0x70, 0xA8, 0xFF);
+            PointerGlowStop2.Color = Color.FromArgb(0x00, 0x4C, 0xC2, 0xFF);
+        }
 
         Win32Interop.ApplyWin11Backdrop(this, preset.Id, op, preset.DwmBorderBgr);
         SkinLabelFooter.Text = $"WinSearchX · {preset.DisplayName}";
+
+        UpdateEngineBadge();
+        UpdateStartMenuEntryIndicator(_openedFromStartMenu);
 
         if (animate && IsVisible)
         {
             var dur = TimeSpan.FromMilliseconds(220);
             var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-            RootCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0.72, 1.0, dur));
+            RootCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0.76, 1.0, dur));
             RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.985, 1.0, dur) { EasingFunction = ease });
             RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.985, 1.0, dur) { EasingFunction = ease });
             ShowSkinToast($"已切换：{preset.DisplayName} ({(int)Math.Round(op * 100)}%)");
+        }
+    }
+
+    /// <summary>
+    /// 供设置窗口在拖动滑块或点击皮肤卡片时零弹窗实时预览主窗口效果。
+    /// </summary>
+    public void ApplyLivePreviewSkin(string? skinId, double opacity) =>
+        ApplySkin(skinId, opacity, animate: false);
+
+    /// <summary>
+    /// 供设置窗口开关“联动预览主窗口”使用，开启时保持设置窗口焦点不自动隐藏。
+    /// </summary>
+    public void SetLivePreviewVisible(bool visible, Window? settingsOwner = null)
+    {
+        if (visible)
+        {
+            _isLivePreviewMode = true;
+            _hideAnimCts?.Cancel();
+            _isHiding = false;
+            ClearAllTransformAnimations();
+            PositionWindow(fromStartMenu: false);
+
+            // 若设置窗口处于屏幕上，尽量让主窗口向右侧或下方避让，避免完全遮挡滑块区
+            if (settingsOwner != null && settingsOwner.IsVisible)
+            {
+                var screen = System.Windows.Forms.Screen.FromPoint(System.Windows.Forms.Control.MousePosition);
+                double dpi = Win32Interop.GetWindowDpiScale(Handle);
+                if (dpi <= 0) dpi = 1.0;
+                double waRight = (screen.WorkingArea.Right) / dpi;
+                double waLeft = (screen.WorkingArea.Left) / dpi;
+                double preferredLeft = settingsOwner.Left + settingsOwner.Width + 14;
+                if (preferredLeft + Width <= waRight - 6)
+                {
+                    Left = preferredLeft;
+                }
+                else
+                {
+                    double leftSide = settingsOwner.Left - Width - 14;
+                    if (leftSide >= waLeft + 6) Left = leftSide;
+                }
+            }
+
+            if (!IsVisible)
+            {
+                Show();
+                RootCard.Opacity = 1.0;
+                _ = RunSearchAsync(SearchBox.Text);
+                _ = Dispatcher.BeginInvoke(() => UpdateTabPillPosition(GetActiveTab(), animate: false),
+                    System.Windows.Threading.DispatcherPriority.Loaded);
+            }
+        }
+        else
+        {
+            _isLivePreviewMode = false;
+            if (IsVisible)
+            {
+                HideWindow(immediate: true);
+            }
         }
     }
 
@@ -133,9 +227,6 @@ public partial class MainWindow : Window
         });
     }
 
-    /// <summary>
-    /// 切换显示或隐藏主搜索面板。
-    /// </summary>
     public void ToggleVisibility()
     {
         if (IsVisible && !_isHiding)
@@ -148,9 +239,6 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>
-    /// 先发送 Esc 收起开始菜单与可能残留的 SearchHost，再弹出 WinSearchX 搜索面板并聚焦输入框。
-    /// </summary>
     public async Task ShowAfterClosingStartMenuAsync()
     {
         if (IsVisible)
@@ -168,22 +256,29 @@ public partial class MainWindow : Window
         ShowAndFocus(fromStartMenu: true);
     }
 
-    /// <summary>
-    /// 按当前用户配置定位并弹出搜索面板，同时聚焦输入框并播放明显 Fluent 分层动效。
-    /// </summary>
     public void ShowAndFocus(bool fromStartMenu = false)
     {
         _hideAnimCts?.Cancel();
         _isHiding = false;
+        _isLivePreviewMode = false;
+        _forceResultsView = false;
         _openedFromStartMenu = fromStartMenu;
         _lastPreviewItemId = null;
 
-        ApplySkin(_config.Current.Skin, _config.Current.BackgroundOpacity, animate: false);
-        UpdateStartMenuEntryIndicator(fromStartMenu);
-        PositionWindow(fromStartMenu);
-        UpdateEngineBadge();
+        if (string.IsNullOrWhiteSpace(SearchBox.Text))
+        {
+            _activeFilter = SearchCategory.All;
+            if (TabAll.IsChecked != true)
+            {
+                _isInitializing = true;
+                TabAll.IsChecked = true;
+                _isInitializing = false;
+            }
+        }
 
-        // 清除可能残留的动画属性锁，准备新一轮入场
+        ApplySkin(_config.Current.Skin, _config.Current.BackgroundOpacity, animate: false);
+        PositionWindow(fromStartMenu);
+
         ClearAllTransformAnimations();
         RootCard.Opacity = 0;
 
@@ -197,15 +292,17 @@ public partial class MainWindow : Window
         SearchBox.Focus();
         SearchBox.SelectAll();
 
-        // 触发一次刷新（空搜索时呈现推荐首页）
+        _ = Dispatcher.BeginInvoke(() => UpdateTabPillPosition(GetActiveTab(), animate: false),
+            System.Windows.Threading.DispatcherPriority.Loaded);
+
         _ = RunSearchAsync(SearchBox.Text);
     }
 
     public void HideWindow(bool immediate = false)
     {
         _searchCts?.Cancel();
+        _previewCts?.Cancel();
 
-        // 防止退场动画进行中因 Deactivated 再次进入把正在倒计时的隐藏任务取消，造成主窗体残留透明边框
         if (!immediate && _isHiding) return;
 
         _hideAnimCts?.Cancel();
@@ -280,6 +377,14 @@ public partial class MainWindow : Window
         FilterRowContainer.Opacity = 1.0;
         FilterRowTranslate.Y = 0;
 
+        HomeLaunchpadView.BeginAnimation(OpacityProperty, null);
+        LaunchpadTranslate.BeginAnimation(TranslateTransform.YProperty, null);
+        HomeLaunchpadView.Opacity = 1.0;
+        LaunchpadTranslate.Y = 0;
+
+        SearchResultsView.BeginAnimation(OpacityProperty, null);
+        SearchResultsView.Opacity = 1.0;
+
         ResultsList.BeginAnimation(OpacityProperty, null);
         ResultsListTranslate.BeginAnimation(TranslateTransform.YProperty, null);
         ResultsList.Opacity = 1.0;
@@ -328,7 +433,6 @@ public partial class MainWindow : Window
         RootScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(startScale, 1.0, rootDur) { EasingFunction = scaleEase });
         RootScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(startScale, 1.0, rootDur) { EasingFunction = scaleEase });
 
-        // 级联分层错峰浮现
         var cascadeEase = new CubicEase { EasingMode = EasingMode.EaseOut };
 
         SearchBoxBorder.Opacity = 0;
@@ -340,6 +444,14 @@ public partial class MainWindow : Window
         FilterRowTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(14.0, 0.0, TimeSpan.FromMilliseconds(250))
         {
             BeginTime = TimeSpan.FromMilliseconds(40),
+            EasingFunction = cascadeEase
+        });
+
+        HomeLaunchpadView.Opacity = 0;
+        HomeLaunchpadView.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(240)) { BeginTime = TimeSpan.FromMilliseconds(60) });
+        LaunchpadTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(18.0, 0.0, TimeSpan.FromMilliseconds(260))
+        {
+            BeginTime = TimeSpan.FromMilliseconds(60),
             EasingFunction = cascadeEase
         });
 
@@ -365,22 +477,21 @@ public partial class MainWindow : Window
         if (fromStartMenu)
         {
             BackToStartGlyph.Text = "\uE72B"; // 返回箭头 ←
-            BackToStartGlyph.Foreground = new SolidColorBrush(Color.FromRgb(0x4C, 0xC2, 0xFF));
+            BackToStartGlyph.Foreground = TryFindResource("WSX_AccentBrush") as Brush
+                ?? new SolidColorBrush(Color.FromRgb(0x4C, 0xC2, 0xFF));
             BackToStartButton.ToolTip = "返回开始菜单 (Alt + ←)";
-            StatusFooterText.Text = "← / Alt+← 返回开始菜单  ·  ↑↓ 选择  ·  Enter 打开  ·  右键 更多  ·  Esc 关闭";
+            KbdStartReturnGroup.Visibility = Visibility.Visible;
         }
         else
         {
             BackToStartGlyph.Text = "\uE80A"; // 开始网格图标
-            BackToStartGlyph.Foreground = new SolidColorBrush(Color.FromRgb(0xB8, 0xC2, 0xD0));
+            BackToStartGlyph.Foreground = TryFindResource("WSX_SecondaryTextBrush") as Brush
+                ?? new SolidColorBrush(Color.FromRgb(0xB8, 0xC2, 0xD0));
             BackToStartButton.ToolTip = "打开开始菜单 (Alt + ←)";
-            StatusFooterText.Text = "↑↓ 选择  ·  Enter 打开  ·  右键 更多操作  ·  Tab 切分类  ·  Esc 关闭";
+            KbdStartReturnGroup.Visibility = Visibility.Collapsed;
         }
     }
 
-    /// <summary>
-    /// 丝滑退场并重新唤起 Windows 11 开始菜单，实现与原开始菜单的无缝往返。
-    /// </summary>
     private async Task ReturnToStartMenuAsync()
     {
         HideWindow();
@@ -422,9 +533,8 @@ public partial class MainWindow : Window
 
         bool isDocked = !string.Equals(mode, "ScreenCenter", StringComparison.OrdinalIgnoreCase);
 
-        // 1. 自适应开始菜单高度与宽度
-        double targetWidth = 780.0;
-        double targetHeight = 560.0;
+        double targetWidth = 800.0;
+        double targetHeight = 580.0;
         bool hasStartRect = Win32Interop.TryGetLastStartSearchRect(out int srLeft, out int srTop, out int srRight, out _);
 
         if (isDocked && cfg.AutoAdaptStartMenuSize)
@@ -434,34 +544,33 @@ public partial class MainWindow : Window
                 double startTopDip = (srTop / dpiScale) - 28.0;
                 double idealBottom = workTop + workHeight - 10.0;
                 double rawHeight = idealBottom - startTopDip;
-                targetHeight = Math.Clamp(rawHeight, 580.0, Math.Min(900.0, workHeight - 36.0));
+                targetHeight = Math.Clamp(rawHeight, 590.0, Math.Min(900.0, workHeight - 36.0));
 
-                double rawWidth = ((srRight - srLeft) / dpiScale) + 112.0;
-                targetWidth = Math.Clamp(rawWidth, 780.0, Math.Min(880.0, workWidth - 24.0));
+                double rawWidth = ((srRight - srLeft) / dpiScale) + 124.0;
+                targetWidth = Math.Clamp(rawWidth, 800.0, Math.Min(900.0, workWidth - 24.0));
             }
             else
             {
-                targetHeight = Math.Clamp(workHeight * 0.78, 580.0, Math.Min(880.0, workHeight - 36.0));
-                targetWidth = Math.Clamp(workWidth * 0.42, 780.0, Math.Min(860.0, workWidth - 24.0));
+                targetHeight = Math.Clamp(workHeight * 0.78, 590.0, Math.Min(880.0, workHeight - 36.0));
+                targetWidth = Math.Clamp(workWidth * 0.42, 800.0, Math.Min(880.0, workWidth - 24.0));
             }
         }
         else
         {
-            targetWidth = 780.0;
-            targetHeight = Math.Clamp(workHeight * 0.56, 540.0, 660.0);
+            targetWidth = 800.0;
+            targetHeight = Math.Clamp(workHeight * 0.58, 560.0, 680.0);
         }
 
         Width = targetWidth;
         Height = targetHeight;
 
-        // 2. 计算贴合坐标与动画原点
         double targetLeft;
         double targetTop;
 
         if (!isDocked)
         {
             targetLeft = workLeft + (workWidth - Width) / 2.0;
-            targetTop = workTop + Math.Max(24, (workHeight - Height) * 0.26);
+            targetTop = workTop + Math.Max(24, (workHeight - Height) * 0.25);
             RootCard.RenderTransformOrigin = new Point(0.5, 0.5);
         }
         else if (string.Equals(mode, "Left", StringComparison.OrdinalIgnoreCase))
@@ -508,17 +617,20 @@ public partial class MainWindow : Window
     {
         if (_engine.IsEverythingReady)
         {
-            EngineBadge.Background = new SolidColorBrush(Color.FromArgb(0x5A, 0x1D, 0x48, 0x2F));
-            EngineBadgeDot.Fill = new SolidColorBrush(Color.FromRgb(0x6C, 0xCB, 0x5F));
+            EngineBadge.Background = SkinPreset.CreateFrozenBrush(_isLightTheme ? "#2016A34A" : "#5A1D482F");
+            EngineBadgeDot.Fill = SkinPreset.CreateFrozenBrush(_isLightTheme ? "#16A34A" : "#6CCB5F");
             EngineBadgeText.Text = "Everything 已连接";
-            EngineBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(0x88, 0xEE, 0x7A));
+            EngineBadgeText.Foreground = SkinPreset.CreateFrozenBrush(_isLightTheme ? "#15803D" : "#88EE7A");
         }
         else
         {
-            EngineBadge.Background = new SolidColorBrush(Color.FromArgb(0x36, 0xFF, 0xFF, 0xFF));
-            EngineBadgeDot.Fill = new SolidColorBrush(Color.FromRgb(0xB4, 0xBC, 0xC8));
+            EngineBadge.Background = TryFindResource("WSX_SubtleFillBrush") as Brush
+                ?? SkinPreset.CreateFrozenBrush("#36FFFFFF");
+            EngineBadgeDot.Fill = TryFindResource("WSX_MutedTextBrush") as Brush
+                ?? SkinPreset.CreateFrozenBrush("#B4BCC8");
             EngineBadgeText.Text = "原生目录索引";
-            EngineBadgeText.Foreground = new SolidColorBrush(Color.FromRgb(0xCF, 0xD6, 0xE0));
+            EngineBadgeText.Foreground = TryFindResource("WSX_SecondaryTextBrush") as Brush
+                ?? SkinPreset.CreateFrozenBrush("#CFD6E0");
         }
     }
 
@@ -540,20 +652,28 @@ public partial class MainWindow : Window
 
     private void MainWindow_Deactivated(object? sender, EventArgs e)
     {
-        // 打开右键菜单时不隐藏主窗口
-        if (_isContextMenuOpen) return;
-
-        // 避免刚弹出 180ms 内焦点切换引起的误关闭
+        if (_isContextMenuOpen || _isLivePreviewMode) return;
         if ((DateTime.UtcNow - _lastShownUtc).TotalMilliseconds < 180) return;
         HideWindow();
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
+        _forceResultsView = false;
         bool empty = string.IsNullOrEmpty(SearchBox.Text);
         PlaceholderText.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
         ClearButton.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
         _ = RunSearchAsync(SearchBox.Text);
+    }
+
+    private RadioButton GetActiveTab()
+    {
+        RadioButton[] tabs = { TabAll, TabApp, TabFile, TabSetting, TabCommand };
+        foreach (var t in tabs)
+        {
+            if (t.IsChecked == true) return t;
+        }
+        return TabAll;
     }
 
     private void FilterTab_Checked(object sender, RoutedEventArgs e)
@@ -561,9 +681,92 @@ public partial class MainWindow : Window
         if (_isInitializing) return;
         if (sender is RadioButton rb && Enum.TryParse<SearchCategory>(rb.Tag?.ToString(), out var cat))
         {
+            _forceResultsView = false;
             _activeFilter = cat;
+            UpdateTabPillPosition(rb, animate: IsVisible);
             _ = RunSearchAsync(SearchBox.Text);
-            SearchBox.Focus();
+            if (IsVisible && !_isLivePreviewMode) SearchBox.Focus();
+        }
+    }
+
+    private void FilterTab_Click(object sender, RoutedEventArgs e)
+    {
+        // 允许在当前“全部”列表视图下点击“全部”回到首页启动台
+        if (sender == TabAll && _forceResultsView && string.IsNullOrWhiteSpace(SearchBox.Text))
+        {
+            _forceResultsView = false;
+            _ = RunSearchAsync(string.Empty);
+        }
+    }
+
+    private void UpdateTabPillPosition(RadioButton tab, bool animate)
+    {
+        if (!tab.IsLoaded || tab.ActualWidth <= 0 || !TabHostGrid.IsLoaded)
+        {
+            _ = Dispatcher.BeginInvoke(() => UpdateTabPillPosition(tab, animate: false),
+                System.Windows.Threading.DispatcherPriority.Loaded);
+            return;
+        }
+
+        Point origin = tab.TransformToAncestor(TabHostGrid).Transform(new Point(0, 0));
+        double targetX = origin.X;
+        double targetW = tab.ActualWidth;
+
+        if (!animate || !IsVisible)
+        {
+            TabPillIndicator.BeginAnimation(WidthProperty, null);
+            TabPillTranslate.BeginAnimation(TranslateTransform.XProperty, null);
+            TabPillIndicator.Width = targetW;
+            TabPillTranslate.X = targetX;
+            return;
+        }
+
+        var dur = TimeSpan.FromMilliseconds(220);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        TabPillTranslate.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(targetX, dur) { EasingFunction = ease });
+        TabPillIndicator.BeginAnimation(WidthProperty, new DoubleAnimation(targetW, dur) { EasingFunction = ease });
+    }
+
+    private void RefreshHomeLaunchpad()
+    {
+        var popular = _engine.GetPopularApps(10);
+        LaunchpadAppsGrid.ItemsSource = popular;
+        LaunchpadAppCountText.Text = $"已索引 {_engine.IndexedAppCount} 个应用";
+
+        var recents = _history.RecentQueries.Take(8).ToList();
+        RecentQueriesWrap.ItemsSource = recents;
+        RecentSection.Visibility = recents.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        LaunchpadToolsGrid.ItemsSource = _engine.GetQuickTools();
+        SectionHeaderText.Text = $"启动台 · 已索引 {_engine.IndexedAppCount} 个应用";
+    }
+
+    private void SwitchToLaunchpadView()
+    {
+        RefreshHomeLaunchpad();
+
+        if (HomeLaunchpadView.Visibility != Visibility.Visible)
+        {
+            SearchResultsView.Visibility = Visibility.Collapsed;
+            HomeLaunchpadView.Opacity = 0;
+            HomeLaunchpadView.Visibility = Visibility.Visible;
+            HomeLaunchpadView.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(160)));
+            LaunchpadTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8.0, 0.0, TimeSpan.FromMilliseconds(180))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            });
+        }
+        HomeLaunchpadView.ScrollToTop();
+    }
+
+    private void SwitchToResultsView()
+    {
+        if (SearchResultsView.Visibility != Visibility.Visible)
+        {
+            HomeLaunchpadView.Visibility = Visibility.Collapsed;
+            SearchResultsView.Opacity = 0;
+            SearchResultsView.Visibility = Visibility.Visible;
+            SearchResultsView.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(160)));
         }
     }
 
@@ -575,17 +778,26 @@ public partial class MainWindow : Window
 
         try
         {
-            // 对有输入内容执行极短防抖，空搜索立即渲染推荐列表
+            if (IsLaunchpadMode)
+            {
+                SwitchToLaunchpadView();
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(query))
             {
                 await Task.Delay(55, cts.Token);
             }
 
-            var results = await _engine.SearchAsync(query, _activeFilter, cts.Token);
+            var rawResults = await _engine.SearchAsync(query, _activeFilter, cts.Token);
             if (cts.IsCancellationRequested) return;
 
+            var results = DecorateSearchResults(rawResults, query, _activeFilter);
+
+            SwitchToResultsView();
+
             SectionHeaderText.Text = string.IsNullOrWhiteSpace(query)
-                ? $"常用推荐（已索引 {_engine.IndexedAppCount} 个应用）"
+                ? $"分类推荐（共 {results.Count} 项）"
                 : $"共找到 {results.Count} 项结果";
 
             ResultsList.ItemsSource = results;
@@ -621,9 +833,73 @@ public partial class MainWindow : Window
         }
         catch (OperationCanceledException)
         {
-            // 被后续输入取消属正常行为
         }
     }
+
+    private static IReadOnlyList<SearchResult> DecorateSearchResults(
+        IReadOnlyList<SearchResult> raw,
+        string query,
+        SearchCategory filter)
+    {
+        string trimmed = query?.Trim() ?? string.Empty;
+        if (raw.Count == 0) return raw;
+
+        foreach (var item in raw)
+        {
+            item.GroupHeader = null;
+            item.HighlightQuery = string.IsNullOrEmpty(trimmed) ? null : trimmed;
+        }
+
+        // 仅在“全部”Tab 下有搜索词时进行语义分组（最佳匹配 + 按分类聚合）
+        if (!string.IsNullOrEmpty(trimmed) && filter == SearchCategory.All)
+        {
+            var ordered = new List<SearchResult>(raw.Count);
+            raw[0].GroupHeader = "最佳匹配";
+            ordered.Add(raw[0]);
+
+            if (raw.Count > 1)
+            {
+                var groups = raw
+                    .Skip(1)
+                    .GroupBy(r => r.Category)
+                    .OrderByDescending(g => g.Max(x => x.Score))
+                    .ThenBy(g => (int)g.Key);
+
+                foreach (var group in groups)
+                {
+                    bool firstInGroup = true;
+                    foreach (var item in group)
+                    {
+                        if (firstInGroup)
+                        {
+                            item.GroupHeader = GetGroupTitle(group.Key);
+                            firstInGroup = false;
+                        }
+                        ordered.Add(item);
+                    }
+                }
+            }
+            return ordered;
+        }
+
+        if (filter != SearchCategory.All && raw.Count > 0)
+        {
+            raw[0].GroupHeader = GetGroupTitle(filter);
+        }
+
+        return raw;
+    }
+
+    private static string GetGroupTitle(SearchCategory category) => category switch
+    {
+        SearchCategory.App => "应用程序",
+        SearchCategory.File => "文件与文件夹",
+        SearchCategory.Setting => "系统设置与工具",
+        SearchCategory.Calculator => "数学计算与色彩",
+        SearchCategory.Command => "系统命令",
+        SearchCategory.Web => "网页搜索",
+        _ => "其他结果"
+    };
 
     private void ResultsList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -632,6 +908,8 @@ public partial class MainWindow : Window
 
     private void UpdatePreview(SearchResult? item)
     {
+        _previewCts?.Cancel();
+
         if (item == null)
         {
             _lastPreviewItemId = null;
@@ -646,21 +924,47 @@ public partial class MainWindow : Window
         EmptyPreviewHint.Visibility = Visibility.Collapsed;
         DetailScroll.Visibility = Visibility.Visible;
 
-        PreviewTitle.Text = item.Title;
-        PreviewCategory.Text = item.CategoryLabel;
+        // 重置富媒体预览区域
+        CalcHeroCard.Visibility = Visibility.Collapsed;
+        ColorHeroCard.Visibility = Visibility.Collapsed;
+        ImagePreviewCard.Visibility = Visibility.Collapsed;
+        TextPreviewCard.Visibility = Visibility.Collapsed;
+        PreviewMediaImage.Source = null;
+        TextPreviewCode.Text = string.Empty;
+        DefaultPreviewHeader.Visibility = Visibility.Visible;
 
-        if (item.Icon != null)
+        string? args = item.Arguments;
+        if (!string.IsNullOrEmpty(args) && args.StartsWith("CALC|", StringComparison.Ordinal))
         {
-            PreviewImage.Source = item.Icon;
-            PreviewImage.Visibility = Visibility.Visible;
-            PreviewGlyph.Visibility = Visibility.Collapsed;
+            ApplyCalcHeroPreview(args);
+        }
+        else if (!string.IsNullOrEmpty(args) && args.StartsWith("COLOR|", StringComparison.Ordinal))
+        {
+            ApplyColorHeroPreview(args);
         }
         else
         {
-            PreviewImage.Source = null;
-            PreviewImage.Visibility = Visibility.Collapsed;
-            PreviewGlyph.Text = item.Glyph;
-            PreviewGlyph.Visibility = Visibility.Visible;
+            PreviewTitle.Text = item.Title;
+            PreviewCategory.Text = item.CategoryLabel;
+
+            if (item.Icon != null)
+            {
+                PreviewImage.Source = item.Icon;
+                PreviewImage.Visibility = Visibility.Visible;
+                PreviewGlyph.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                PreviewImage.Source = null;
+                PreviewImage.Visibility = Visibility.Collapsed;
+                PreviewGlyph.Text = item.Glyph;
+                PreviewGlyph.Visibility = Visibility.Visible;
+            }
+
+            if (item.Category == SearchCategory.File && !string.IsNullOrWhiteSpace(item.TargetPath))
+            {
+                TriggerAsyncFileRichPreview(item);
+            }
         }
 
         SecondaryActionsList.ItemsSource = item.SecondaryActions.Where(a => a.ShowInPreview).ToList();
@@ -673,11 +977,158 @@ public partial class MainWindow : Window
             DetailContentPanel.BeginAnimation(OpacityProperty, new DoubleAnimation(0.25, 1.0, slideDur));
             DetailTranslate.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(22.0, 0.0, slideDur) { EasingFunction = ease });
 
-            var popDur = TimeSpan.FromMilliseconds(280);
-            var popEase = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.4 };
-            PreviewIconScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.80, 1.0, popDur) { EasingFunction = popEase });
-            PreviewIconScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.80, 1.0, popDur) { EasingFunction = popEase });
+            if (DefaultPreviewHeader.Visibility == Visibility.Visible)
+            {
+                var popDur = TimeSpan.FromMilliseconds(280);
+                var popEase = new BackEase { EasingMode = EasingMode.EaseOut, Amplitude = 0.4 };
+                PreviewIconScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.80, 1.0, popDur) { EasingFunction = popEase });
+                PreviewIconScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.80, 1.0, popDur) { EasingFunction = popEase });
+            }
         }
+    }
+
+    private void ApplyCalcHeroPreview(string args)
+    {
+        // 格式: CALC|<expr>|<formatted>|<hexVal>|<binVal>
+        string[] parts = args.Split('|');
+        if (parts.Length < 4) return;
+
+        DefaultPreviewHeader.Visibility = Visibility.Collapsed;
+        CalcHeroCard.Visibility = Visibility.Visible;
+        CalcHeroExpr.Text = parts[1];
+        CalcHeroValue.Text = "= " + parts[2];
+        CalcHexBadge.Text = "HEX: " + parts[3];
+
+        string binVal = parts.Length > 4 ? parts[4] : "不适用";
+        if (binVal != "不适用")
+        {
+            CalcBinBadge.Text = "BIN: " + binVal;
+            CalcBinChip.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            CalcBinChip.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void ApplyColorHeroPreview(string args)
+    {
+        // 格式: COLOR|<hex>|<rgb>|<hsl>|<isLight>|<a,r,g,b>
+        string[] parts = args.Split('|');
+        if (parts.Length < 6) return;
+
+        DefaultPreviewHeader.Visibility = Visibility.Collapsed;
+        ColorHeroCard.Visibility = Visibility.Visible;
+
+        string hex = parts[1];
+        string rgb = parts[2];
+        string hsl = parts[3];
+        bool isLightColor = parts[4] == "1";
+
+        Color swatchColor = SkinPreset.ParseColor(hex);
+        ColorHeroSwatch.Background = new SolidColorBrush(swatchColor);
+        var textColor = isLightColor
+            ? SkinPreset.CreateFrozenBrush("#111827")
+            : SkinPreset.CreateFrozenBrush("#FFFFFF");
+        ColorHeroSwatchHex.Text = hex;
+        ColorHeroSwatchHex.Foreground = textColor;
+        ColorHeroSwatchHint.Foreground = textColor;
+        ColorHeroRgb.Text = rgb;
+        ColorHeroHsl.Text = hsl;
+    }
+
+    private void TriggerAsyncFileRichPreview(SearchResult item)
+    {
+        string path = item.TargetPath!;
+        string itemId = item.Id;
+
+        var cts = new CancellationTokenSource();
+        _previewCts = cts;
+        var ct = cts.Token;
+
+        if (RichPreviewService.IsImageFile(path))
+        {
+            _ = Task.Run(async () =>
+            {
+                var data = await RichPreviewService.LoadImagePreviewAsync(path, ct);
+                if (data == null || ct.IsCancellationRequested) return;
+
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (ct.IsCancellationRequested || !string.Equals(_lastPreviewItemId, itemId, StringComparison.Ordinal))
+                        return;
+
+                    PreviewMediaImage.Source = data.Image;
+                    ImagePreviewMeta.Text = $"{data.PixelWidth} × {data.PixelHeight} 像素 · {FormatFileSize(data.FileSizeBytes)}";
+                    ImagePreviewCard.Opacity = 0;
+                    ImagePreviewCard.Visibility = Visibility.Visible;
+                    ImagePreviewCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180)));
+                });
+            }, ct);
+        }
+        else if (RichPreviewService.IsTextPreviewFile(path))
+        {
+            _ = Task.Run(async () =>
+            {
+                var data = await RichPreviewService.LoadTextPreviewAsync(path, ct);
+                if (data == null || ct.IsCancellationRequested) return;
+
+                _ = Dispatcher.BeginInvoke(() =>
+                {
+                    if (ct.IsCancellationRequested || !string.Equals(_lastPreviewItemId, itemId, StringComparison.Ordinal))
+                        return;
+
+                    TextPreviewLang.Text = data.ExtensionTag;
+                    TextPreviewMeta.Text = data.Truncated
+                        ? $"前 {data.ShownLines} 行预览 · {FormatFileSize(data.FileSizeBytes)}"
+                        : $"{data.ShownLines} 行 · {FormatFileSize(data.FileSizeBytes)}";
+                    TextPreviewCode.Text = data.Snippet;
+                    TextPreviewCard.Opacity = 0;
+                    TextPreviewCard.Visibility = Visibility.Visible;
+                    TextPreviewCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(180)));
+                });
+            }, ct);
+        }
+    }
+
+    private static string FormatFileSize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.#} KB";
+        return $"{bytes / (1024.0 * 1024.0):0.##} MB";
+    }
+
+    private void LaunchpadItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is SearchResult item)
+        {
+            if (item.PrimaryAction()) HideWindow();
+        }
+    }
+
+    private void LaunchpadItem_RightClick(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is SearchResult item)
+        {
+            ShowResultContextMenu(item, fe);
+            e.Handled = true;
+        }
+    }
+
+    private void RecentChip_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement fe && fe.Tag is string q && !string.IsNullOrWhiteSpace(q))
+        {
+            SearchBox.Text = q;
+            SearchBox.CaretIndex = q.Length;
+            SearchBox.Focus();
+        }
+    }
+
+    private void ClearHistoryButton_Click(object sender, RoutedEventArgs e)
+    {
+        _history.ClearRecentQueries();
+        RefreshHomeLaunchpad();
     }
 
     private void ResultsList_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
@@ -716,25 +1167,36 @@ public partial class MainWindow : Window
         var sepStyle = (Style)FindResource("FluentMenuSeparatorStyle");
         var iconFont = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
 
-        // 1. 主操作项
+        Brush primaryFg = TryFindResource("WSX_PrimaryTextBrush") as Brush
+            ?? new SolidColorBrush(Color.FromRgb(0xEE, 0xF1, 0xF6));
+        Brush accentFg = TryFindResource("WSX_AccentBrush") as Brush
+            ?? new SolidColorBrush(Color.FromRgb(0x4C, 0xC2, 0xFF));
+        Brush secondaryIconFg = _isLightTheme
+            ? SkinPreset.CreateFrozenBrush("#0067C0")
+            : SkinPreset.CreateFrozenBrush("#9EC7E8");
+        Brush dangerFg = SkinPreset.CreateFrozenBrush(_isLightTheme ? "#D92D20" : "#FF7B72");
+
         var primaryMi = new MenuItem
         {
             Header = "打开 / 执行",
             InputGestureText = "Enter",
             FontWeight = FontWeights.SemiBold,
+            Foreground = primaryFg,
             Style = itemStyle,
             Icon = new TextBlock
             {
                 Text = "\uE8A7",
                 FontFamily = iconFont,
                 FontSize = 13,
-                Foreground = new SolidColorBrush(Color.FromRgb(0x4C, 0xC2, 0xFF))
+                Foreground = accentFg
             }
         };
-        primaryMi.Click += (_, _) => ExecuteSelected(secondary: false);
+        primaryMi.Click += (_, _) =>
+        {
+            if (item.PrimaryAction()) HideWindow();
+        };
         menu.Items.Add(primaryMi);
 
-        // 2. 全部次级操作项
         if (item.SecondaryActions.Count > 0)
         {
             menu.Items.Add(new Separator { Style = sepStyle });
@@ -746,25 +1208,18 @@ public partial class MainWindow : Window
                     menu.Items.Add(new Separator { Style = sepStyle });
                 }
 
-                var fg = act.IsDanger
-                    ? new SolidColorBrush(Color.FromRgb(0xFF, 0x7B, 0x72))
-                    : new SolidColorBrush(Color.FromRgb(0xEE, 0xF1, 0xF6));
-                var iconColor = act.IsDanger
-                    ? new SolidColorBrush(Color.FromRgb(0xFF, 0x7B, 0x72))
-                    : new SolidColorBrush(Color.FromRgb(0x9E, 0xC7, 0xE8));
-
                 var mi = new MenuItem
                 {
                     Header = act.Title,
                     InputGestureText = act.ShortcutHint,
-                    Foreground = fg,
+                    Foreground = act.IsDanger ? dangerFg : primaryFg,
                     Style = itemStyle,
                     Icon = new TextBlock
                     {
                         Text = act.Glyph,
                         FontFamily = iconFont,
                         FontSize = 13,
-                        Foreground = iconColor
+                        Foreground = act.IsDanger ? dangerFg : secondaryIconFg
                     }
                 };
                 var captured = act;
@@ -780,7 +1235,7 @@ public partial class MainWindow : Window
         menu.Closed += (_, _) =>
         {
             _isContextMenuOpen = false;
-            if (IsVisible) SearchBox.Focus();
+            if (IsVisible && !_isLivePreviewMode) SearchBox.Focus();
         };
         menu.IsOpen = true;
     }
@@ -811,6 +1266,13 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Down)
         {
+            if (IsLaunchpadMode)
+            {
+                _forceResultsView = true;
+                _ = RunSearchAsync(string.Empty);
+                e.Handled = true;
+                return;
+            }
             MoveSelection(1);
             e.Handled = true;
             return;
@@ -818,13 +1280,23 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Up)
         {
-            MoveSelection(-1);
-            e.Handled = true;
+            if (!IsLaunchpadMode)
+            {
+                MoveSelection(-1);
+                e.Handled = true;
+            }
             return;
         }
 
         if (e.Key == Key.Enter)
         {
+            if (IsLaunchpadMode)
+            {
+                _forceResultsView = true;
+                _ = RunSearchAsync(string.Empty);
+                e.Handled = true;
+                return;
+            }
             bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
             ExecuteSelected(ctrl);
             e.Handled = true;
@@ -833,7 +1305,7 @@ public partial class MainWindow : Window
 
         if (e.Key == Key.Apps || (e.Key == Key.F10 && (Keyboard.Modifiers & ModifierKeys.Shift) != 0))
         {
-            if (ResultsList.SelectedItem is SearchResult item)
+            if (ResultsList.SelectedItem is SearchResult item && SearchResultsView.Visibility == Visibility.Visible)
             {
                 var container = ResultsList.ItemContainerGenerator.ContainerFromItem(item) as UIElement;
                 ShowResultContextMenu(item, container);
@@ -926,7 +1398,7 @@ public partial class MainWindow : Window
         _config.Current.BackgroundOpacity = preset.DefaultOpacity;
         _config.Save();
         ApplySkin(next, preset.DefaultOpacity, animate: true);
-        SearchBox.Focus();
+        if (!_isLivePreviewMode) SearchBox.Focus();
     }
 
     private void ClearButton_Click(object sender, RoutedEventArgs e)
@@ -971,7 +1443,8 @@ public partial class MainWindow : Window
         PreviewIconScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.08, dur) { EasingFunction = ease });
         PreviewIconScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.08, dur) { EasingFunction = ease });
         PreviewIconTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-3.0, dur) { EasingFunction = ease });
-        PreviewIconBorder.BorderBrush = SkinPreset.CreateFrozenBrush("#884CC2FF");
+        PreviewIconBorder.BorderBrush = TryFindResource("WSX_HoverItemBorderBrush") as Brush
+            ?? SkinPreset.CreateFrozenBrush("#884CC2FF");
     }
 
     private void PreviewIconBorder_MouseLeave(object sender, MouseEventArgs e)
@@ -981,7 +1454,8 @@ public partial class MainWindow : Window
         PreviewIconScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, dur) { EasingFunction = ease });
         PreviewIconScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, dur) { EasingFunction = ease });
         PreviewIconTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, dur) { EasingFunction = ease });
-        PreviewIconBorder.BorderBrush = SkinPreset.CreateFrozenBrush("#42FFFFFF");
+        PreviewIconBorder.BorderBrush = TryFindResource("WSX_SubtleBorderBrush") as Brush
+            ?? SkinPreset.CreateFrozenBrush("#42FFFFFF");
     }
 
     private ScrollViewer? GetResultsScrollViewer()
@@ -1021,7 +1495,6 @@ public partial class MainWindow : Window
             _targetScrollOffset = sv.VerticalOffset;
         }
 
-        // 到顶继续上滚或到底继续下滚时触发果冻回弹特效
         if ((e.Delta > 0 && _targetScrollOffset <= 0.5) ||
             (e.Delta < 0 && _targetScrollOffset >= sv.ScrollableHeight - 0.5))
         {

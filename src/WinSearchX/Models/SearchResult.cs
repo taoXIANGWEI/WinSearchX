@@ -57,6 +57,15 @@ public sealed class SearchResult
     /// <summary>所属分类。</summary>
     public SearchCategory Category { get; init; }
 
+    /// <summary>列表分段分组标题（仅分组首项赋值）。</summary>
+    public string? GroupHeader { get; set; }
+
+    /// <summary>是否存在分组标题。</summary>
+    public bool HasGroupHeader => !string.IsNullOrEmpty(GroupHeader);
+
+    /// <summary>用于标题关键词高亮的当前查询词。</summary>
+    public string? HighlightQuery { get; set; }
+
     /// <summary>分类中文标签。</summary>
     public string CategoryLabel => Category switch
     {

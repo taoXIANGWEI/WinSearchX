@@ -3,6 +3,7 @@ using WinSearchX.Models;
 using WinSearchX.Native;
 using WinSearchX.Providers;
 using WinSearchX.Services;
+using WinSearchX.UI;
 
 namespace WinSearchX.SelfTest;
 
@@ -21,6 +22,9 @@ internal static class Program
 
         TestPinyinHelper();
         TestCalculatorProvider();
+        TestColorAndCalcPreview();
+        TestHighlightHelper();
+        TestRichPreviewService();
         TestWindowsSettingsProvider();
         TestAppSearchProvider();
         TestEverythingIpcAndFileSearch();
@@ -176,18 +180,22 @@ internal static class Program
 
     private static void TestSkinService()
     {
-        Assert(SkinService.AllPresets.Count == 6, "皮肤预设数量完整", $"共 {SkinService.AllPresets.Count} 套");
+        Assert(SkinService.AllPresets.Count == 8, "皮肤预设数量完整", $"共 {SkinService.AllPresets.Count} 套");
 
-        var expectedIds = new[] { "Acrylic", "Mica", "LiquidGlass", "AuroraGlass", "PureTransparent", "SolidDark" };
+        var expectedIds = new[]
+        {
+            "Acrylic", "Mica", "LiquidGlass", "AuroraGlass",
+            "FrostedWhite", "LightMica", "PureTransparent", "SolidDark"
+        };
         bool allLoaded = expectedIds.All(id => string.Equals(SkinService.GetPreset(id).Id, id, StringComparison.OrdinalIgnoreCase));
-        Assert(allLoaded, "内置 6 套皮肤全部可查询");
+        Assert(allLoaded, "内置 8 套深浅皮肤全部可查询");
 
         string cur = "Acrylic";
         for (int i = 0; i < expectedIds.Length; i++)
         {
             cur = SkinService.GetNextSkinId(cur);
         }
-        Assert(cur == "Acrylic", "皮肤循环切换闭环完整", $"循环6次回到 {cur}");
+        Assert(cur == "Acrylic", "皮肤循环切换闭环完整", $"循环8次回到 {cur}");
 
         bool validOpacities = SkinService.AllPresets.All(p => p.DefaultOpacity is > 0.15 and <= 1.0);
         Assert(validOpacities, "皮肤默认透明度范围合理 (0.15 < opacity <= 1.0)");
@@ -196,8 +204,80 @@ internal static class Program
                SkinService.GetPreset("LiquidGlass").DefaultOpacity < 0.50,
             "高透玻璃/透明皮肤默认不透明度 < 50%");
 
+        var lightPreset = SkinService.GetPreset("FrostedWhite");
+        var lightMica = SkinService.GetPreset("LightMica");
+        Assert(lightPreset.IsLightTheme && lightMica.IsLightTheme && !SkinService.GetPreset("Acrylic").IsLightTheme,
+            "浅色主题标志准确区分 (FrostedWhite / LightMica)");
+
+        var lightBrushes = lightPreset.BuildThemeBrushes(0.78);
+        var lightText = (lightBrushes["WSX_PrimaryTextBrush"] as System.Windows.Media.SolidColorBrush)!.Color;
+        var darkBrushes = SkinService.GetPreset("Acrylic").BuildThemeBrushes(0.68);
+        var darkText = (darkBrushes["WSX_PrimaryTextBrush"] as System.Windows.Media.SolidColorBrush)!.Color;
+        Assert((lightText.R + lightText.G + lightText.B) < 200 && (darkText.R + darkText.G + darkText.B) > 600,
+            "深浅主题语义文字自动反差对比", $"LightSum={lightText.R + lightText.G + lightText.B}, DarkSum={darkText.R + darkText.G + darkText.B}");
+
         var rootBrush = SkinService.GetPreset("PureTransparent").CreateRootBrush(0.25) as System.Windows.Media.SolidColorBrush;
         Assert(rootBrush != null && Math.Abs(rootBrush.Color.A - Math.Round(0.25 * 255.0)) <= 1,
             "动态透明度画刷 Alpha 通道精确", $"A={rootBrush?.Color.A ?? 0}");
+    }
+
+    private static void TestColorAndCalcPreview()
+    {
+        var calc = new CalculatorProvider();
+
+        var c1 = calc.SearchAsync("12 + 34", CancellationToken.None).GetAwaiter().GetResult();
+        string? c1Args = c1.FirstOrDefault()?.Arguments;
+        Assert(c1.Count == 1 && c1Args != null && c1Args.StartsWith("CALC|12 + 34|46|0x2E|0b101110"),
+            "计算器生成英雄卡片结构化元数据 (HEX + BIN)", c1Args);
+
+        Assert(CalculatorProvider.TryParseColor("#4CC2FF", out var info1) && info1.RgbText == "rgb(76, 194, 255)" && info1.IsLightColor,
+            "颜色解析: #4CC2FF -> rgb(76, 194, 255)", info1.HslText);
+
+        Assert(CalculatorProvider.TryParseColor("#0af", out var info2) && info2.NormalizedHex == "#00AAFF",
+            "颜色短写解析: #0af -> #00AAFF", info2.NormalizedHex);
+
+        Assert(CalculatorProvider.TryParseColor("rgb(20, 30, 40)", out var info3) && !info3.IsLightColor,
+            "深色 RGB 解析与亮度判定: rgb(20, 30, 40)", info3.NormalizedHex);
+
+        var c2 = calc.SearchAsync("#4CC2FF", CancellationToken.None).GetAwaiter().GetResult();
+        string? c2Args = c2.FirstOrDefault()?.Arguments;
+        Assert(c2.Count == 1 && c2Args != null && c2Args.StartsWith("COLOR|#4CC2FF|"),
+            "颜色搜索结果生成 COLOR 预览卡片参数", c2Args);
+    }
+
+    private static void TestHighlightHelper()
+    {
+        var r1 = HighlightHelper.SplitHighlightRuns("Visual Studio Code", "studio");
+        Assert(r1.Any(x => x.IsMatch && x.Text == "Studio"), "关键词大小写不敏感高亮: Visual Studio Code / studio");
+
+        var r2 = HighlightHelper.SplitHighlightRuns("任务管理器", "rwglq");
+        Assert(r2.Count == 1 && r2[0].IsMatch && r2[0].Text == "任务管理器", "拼音首字母匹配汉字高亮: rwglq -> 任务管理器");
+
+        var r3 = HighlightHelper.SplitHighlightRuns("Microsoft Edge Browser", "edge brow");
+        Assert(r3.Count(x => x.IsMatch) == 2, "多词空格分词高亮合并", $"命中片段数={r3.Count(x => x.IsMatch)}");
+    }
+
+    private static void TestRichPreviewService()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "WinSearchX_SelfTest_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string txtPath = Path.Combine(tempDir, "sample.cs");
+            File.WriteAllLines(txtPath, Enumerable.Range(1, 20).Select(i => $"var line{i} = {i};"));
+
+            var textPrev = RichPreviewService.LoadTextPreviewSync(txtPath);
+            Assert(textPrev != null && textPrev.ShownLines == 12 && textPrev.Truncated && textPrev.ExtensionTag == "CS",
+                "代码文本富媒体预览前 12 行安全截取", $"Shown={textPrev?.ShownLines}, Ext={textPrev?.ExtensionTag}");
+
+            string binPath = Path.Combine(tempDir, "fake.log");
+            File.WriteAllBytes(binPath, new byte[] { 0x41, 0x42, 0x00, 0x43, 0x44 });
+            var binPrev = RichPreviewService.LoadTextPreviewSync(binPath);
+            Assert(binPrev == null, "含零字节伪装文本文件安全拒绝预览");
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
     }
 }

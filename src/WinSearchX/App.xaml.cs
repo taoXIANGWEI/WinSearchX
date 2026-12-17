@@ -263,7 +263,9 @@ public partial class App : Application
         _settingsWindow = new SettingsWindow(
             _config,
             ApplyHotkeyAndHooks,
-            () => _appProvider?.RefreshIndex());
+            () => _appProvider?.RefreshIndex(),
+            (skinId, op) => _mainWindow?.ApplyLivePreviewSkin(skinId, op),
+            (visible, owner) => _mainWindow?.SetLivePreviewVisible(visible, owner));
         _settingsWindow.Closed += (_, _) => _settingsWindow = null;
         _settingsWindow.Show();
     }
