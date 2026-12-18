@@ -96,8 +96,9 @@ public partial class App : Application
         InitializeTrayIcon();
         ApplyHotkeyAndHooks();
 
-        // 后台预热已安装应用索引
+        // 后台预热已安装应用索引并启动新安装软件自动监听
         _engine.WarmUp();
+        _engine.StartAutoWatch();
     }
 
     private void StartSingleInstanceListener()
@@ -293,6 +294,8 @@ public partial class App : Application
         }
         _ipcWaitCts?.Cancel();
         _toggleEvent?.Dispose();
+        _appProvider?.Dispose();
+        _appProvider = null;
         if (_trayIcon != null)
         {
             _trayIcon.Visible = false;

@@ -7,9 +7,9 @@ using WinSearchX.Services;
 namespace WinSearchX.Providers;
 
 /// <summary>
-/// 已安装应用搜索提供器：自动扫描开始菜单快捷方式（.lnk）与系统 UWP/Store 应用。
+/// 已安装应用搜索提供器：扫描开始菜单/桌面快捷方式与 shell:AppsFolder，并自动监听目录变更即时增量刷新。
 /// </summary>
-public sealed class AppSearchProvider : ISearchProvider
+public sealed class AppSearchProvider : ISearchProvider, IDisposable
 {
     private sealed class AppEntry
     {
@@ -29,101 +29,289 @@ public sealed class AppSearchProvider : ISearchProvider
         "uninstall", "卸载", "unins0", "readme", "帮助", "help", "documentation", "manual"
     };
 
+    private static readonly HashSet<string> ExecutableExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".msc", ".appref-ms"
+    };
+
     private readonly IconService _icons;
     private readonly HistoryService _history;
+    private readonly IReadOnlyList<string> _extraWatchRoots;
     private readonly object _lock = new();
+    private readonly object _refreshGate = new();
+    private readonly object _watchLock = new();
+    private readonly List<FileSystemWatcher> _watchers = new();
+    private System.Threading.Timer? _debounceTimer;
     private List<AppEntry> _entries = new();
     private bool _indexed;
+    private bool _watchersStarted;
+    private bool _disposed;
+    private int _isBackgroundRefreshing;
+    private int _pendingBackgroundRefresh;
+    private long _lastIndexedUtcTicks;
 
-    public AppSearchProvider(IconService icons, HistoryService history)
+    public AppSearchProvider(
+        IconService icons,
+        HistoryService history,
+        IReadOnlyList<string>? extraWatchRoots = null)
     {
         _icons = icons;
         _history = history;
+        _extraWatchRoots = extraWatchRoots ?? Array.Empty<string>();
     }
 
     public string Name => "应用";
+
+    /// <summary>后台或手动索引刷新完成通知。</summary>
+    public event Action? IndexRefreshed;
+
+    /// <summary>
+    /// 启动实时目录监听（开始菜单、桌面、Microsoft Store Packages 目录等），新安装应用无需重启或手动刷新即可搜到。
+    /// </summary>
+    public void StartAutoWatch()
+    {
+        lock (_watchLock)
+        {
+            if (_watchersStarted || _disposed) return;
+            _watchersStarted = true;
+            _debounceTimer = new System.Threading.Timer(_ => TriggerBackgroundRefresh(), null, Timeout.Infinite, Timeout.Infinite);
+
+            // 1. 开始菜单目录（递归监听 *.lnk）
+            TryAddWatcher(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "*.lnk", includeSubdirs: true, NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime);
+            TryAddWatcher(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "*.lnk", includeSubdirs: true, NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime);
+
+            // 2. 桌面快捷方式目录（部分安装器仅创建桌面快捷方式）
+            TryAddWatcher(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "*.lnk", includeSubdirs: false, NotifyFilters.FileName | NotifyFilters.LastWrite);
+            TryAddWatcher(Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory), "*.lnk", includeSubdirs: false, NotifyFilters.FileName | NotifyFilters.LastWrite);
+
+            // 3. Microsoft Store / MSIX 应用包目录（感知商店应用新装与卸载）
+            string packagesDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Packages");
+            TryAddWatcher(packagesDir, "*", includeSubdirs: false, NotifyFilters.DirectoryName);
+
+            // 4. 额外监听根目录（供自动化测试或自定义快捷方式目录使用）
+            foreach (string extra in _extraWatchRoots)
+            {
+                TryAddWatcher(extra, "*.lnk", includeSubdirs: true, NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime);
+            }
+        }
+    }
+
+    private void TryAddWatcher(string? path, string filter, bool includeSubdirs, NotifyFilters notifyFilters)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return;
+        try
+        {
+            var watcher = new FileSystemWatcher(path, filter)
+            {
+                IncludeSubdirectories = includeSubdirs,
+                NotifyFilter = notifyFilters
+            };
+            watcher.Created += OnWatchedFileSystemChanged;
+            watcher.Deleted += OnWatchedFileSystemChanged;
+            watcher.Renamed += OnWatchedFileSystemChanged;
+            watcher.Changed += OnWatchedFileSystemChanged;
+            watcher.EnableRaisingEvents = true;
+            _watchers.Add(watcher);
+        }
+        catch
+        {
+            // 跳过受限或暂不可监听的目录，不影响其余目录正常监听
+        }
+    }
+
+    private void OnWatchedFileSystemChanged(object? sender, FileSystemEventArgs e)
+    {
+        ScheduleDebouncedRefresh(1200);
+    }
+
+    private void ScheduleDebouncedRefresh(int delayMs)
+    {
+        lock (_watchLock)
+        {
+            if (_disposed || _debounceTimer == null) return;
+            try
+            {
+                _debounceTimer.Change(delayMs, Timeout.Infinite);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    /// <summary>
+    /// 若距离上次索引重建已超过指定间隔，则在后台异步刷新（用于兜底非快捷方式类安装）。
+    /// </summary>
+    public void RefreshIfStale(TimeSpan minInterval)
+    {
+        if (_disposed) return;
+        lock (_lock)
+        {
+            if (!_indexed) return;
+        }
+        long last = Interlocked.Read(ref _lastIndexedUtcTicks);
+        if (last > 0 && (DateTime.UtcNow.Ticks - last) < minInterval.Ticks) return;
+
+        _ = Task.Run(TriggerBackgroundRefresh);
+    }
+
+    private void TriggerBackgroundRefresh()
+    {
+        if (_disposed) return;
+        Interlocked.Exchange(ref _pendingBackgroundRefresh, 1);
+        if (Interlocked.CompareExchange(ref _isBackgroundRefreshing, 1, 0) != 0) return;
+
+        try
+        {
+            while (!_disposed && Interlocked.Exchange(ref _pendingBackgroundRefresh, 0) == 1)
+            {
+                RefreshIndex();
+                if (Volatile.Read(ref _pendingBackgroundRefresh) == 1)
+                {
+                    Thread.Sleep(250);
+                }
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _isBackgroundRefreshing, 0);
+        }
+    }
 
     /// <summary>
     /// 后台预加载或强制重建已安装应用索引。
     /// </summary>
     public void RefreshIndex()
     {
-        var list = new List<AppEntry>();
-        var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        // 1. 扫描开始菜单快捷方式（用户目录 + 公共目录，含根目录及子文件夹）
-        string[] roots =
+        lock (_refreshGate)
         {
-            Environment.GetFolderPath(Environment.SpecialFolder.StartMenu),
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu)
-        };
+            var list = new List<AppEntry>();
+            var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (string root in roots)
-        {
-            if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) continue;
+            // 1. 扫描开始菜单与额外监听目录快捷方式（.lnk）
+            var startRoots = new List<string>
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.StartMenu),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu)
+            };
+            startRoots.AddRange(_extraWatchRoots);
+
+            foreach (string root in startRoots)
+            {
+                ScanShortcutsDirectory(root, SearchOption.AllDirectories, requireExecutableTarget: false, list, seenNames, seenPaths, seenTargets);
+            }
+
+            // 2. 扫描桌面快捷方式（仅收录指向真实可执行程序的 .lnk，避免把文档快捷方式当作应用）
+            string[] desktopRoots =
+            {
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory)
+            };
+            foreach (string desktop in desktopRoots)
+            {
+                ScanShortcutsDirectory(desktop, SearchOption.TopDirectoryOnly, requireExecutableTarget: true, list, seenNames, seenPaths, seenTargets);
+            }
+
+            // 3. 通过 Shell.Application COM 枚举 shell:AppsFolder 中的 UWP / 商店应用
             try
             {
-                foreach (string lnk in Directory.EnumerateFiles(root, "*.lnk", SearchOption.AllDirectories))
+                foreach (var uwp in EnumerateAppsFolder())
                 {
-                    if (!seenPaths.Add(lnk)) continue;
-
-                    string rawName = Path.GetFileNameWithoutExtension(lnk);
-                    if (string.IsNullOrWhiteSpace(rawName) || IsNoiseEntry(rawName)) continue;
-
-                    // 优先读取系统本地化显示名称（如本地安全策略、打印管理等），避免优先命中英文文件名
-                    string name = Win32Interop.GetShellDisplayName(lnk) ?? rawName;
-                    if (string.IsNullOrWhiteSpace(name) || IsNoiseEntry(name)) continue;
-
-                    // 过滤已卸载或指向不存在本地目标的残留死快捷方式
-                    string? resolvedTarget = Win32Interop.ResolveShortcutTarget(lnk);
-                    if (!string.IsNullOrWhiteSpace(resolvedTarget) &&
-                        Path.IsPathRooted(resolvedTarget) &&
-                        !File.Exists(resolvedTarget) &&
-                        !Directory.Exists(resolvedTarget))
-                    {
-                        continue;
-                    }
-
-                    if (!seenNames.Add(name)) continue;
-
-                    list.Add(new AppEntry
-                    {
-                        Id = "app:lnk:" + name,
-                        Name = name,
-                        Initials = PinyinHelper.GetInitials(name),
-                        LaunchTarget = lnk,
-                        DisplayPath = lnk,
-                        IsUwp = false,
-                        HasLocalFile = true
-                    });
+                    if (IsNoiseEntry(uwp.Name)) continue;
+                    if (!seenNames.Add(uwp.Name)) continue;
+                    list.Add(uwp);
                 }
             }
             catch
             {
-                // 跳过无权访问的目录
+                // COM 不可用时不影响 .lnk 应用检索
             }
+
+            lock (_lock)
+            {
+                _entries = list;
+                _indexed = true;
+            }
+            Interlocked.Exchange(ref _lastIndexedUtcTicks, DateTime.UtcNow.Ticks);
         }
 
-        // 2. 通过 Shell.Application COM 枚举 shell:AppsFolder 中的 UWP / 商店应用
         try
         {
-            foreach (var uwp in EnumerateAppsFolder())
+            IndexRefreshed?.Invoke();
+        }
+        catch
+        {
+        }
+    }
+
+    private static void ScanShortcutsDirectory(
+        string? root,
+        SearchOption searchOption,
+        bool requireExecutableTarget,
+        List<AppEntry> list,
+        HashSet<string> seenNames,
+        HashSet<string> seenPaths,
+        HashSet<string> seenTargets)
+    {
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return;
+        try
+        {
+            foreach (string lnk in Directory.EnumerateFiles(root, "*.lnk", searchOption))
             {
-                if (IsNoiseEntry(uwp.Name)) continue;
-                if (!seenNames.Add(uwp.Name)) continue;
-                list.Add(uwp);
+                if (!seenPaths.Add(lnk)) continue;
+
+                string rawName = Path.GetFileNameWithoutExtension(lnk);
+                if (string.IsNullOrWhiteSpace(rawName) || IsNoiseEntry(rawName)) continue;
+
+                string name = Win32Interop.GetShellDisplayName(lnk) ?? rawName;
+                if (string.IsNullOrWhiteSpace(name) || IsNoiseEntry(name)) continue;
+
+                // 过滤已卸载或指向不存在本地目标的残留死快捷方式
+                string? resolvedTarget = Win32Interop.ResolveShortcutTarget(lnk);
+                if (!string.IsNullOrWhiteSpace(resolvedTarget) &&
+                    Path.IsPathRooted(resolvedTarget) &&
+                    !File.Exists(resolvedTarget) &&
+                    !Directory.Exists(resolvedTarget))
+                {
+                    continue;
+                }
+
+                if (requireExecutableTarget)
+                {
+                    if (string.IsNullOrWhiteSpace(resolvedTarget) ||
+                        !File.Exists(resolvedTarget) ||
+                        !ExecutableExtensions.Contains(Path.GetExtension(resolvedTarget)))
+                    {
+                        continue;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(resolvedTarget) && !seenTargets.Add(resolvedTarget))
+                {
+                    if (requireExecutableTarget) continue;
+                }
+
+                if (!seenNames.Add(name)) continue;
+
+                list.Add(new AppEntry
+                {
+                    Id = "app:lnk:" + name,
+                    Name = name,
+                    Initials = PinyinHelper.GetInitials(name),
+                    LaunchTarget = lnk,
+                    DisplayPath = lnk,
+                    IsUwp = false,
+                    HasLocalFile = true
+                });
             }
         }
         catch
         {
-            // COM 不可用时不影响 .lnk 应用检索
-        }
-
-        lock (_lock)
-        {
-            _entries = list;
-            _indexed = true;
+            // 跳过无权访问的目录
         }
     }
 
@@ -154,8 +342,8 @@ public sealed class AppSearchProvider : ISearchProvider
             int score = PinyinHelper.MatchScore(query, app.Name, app.Initials);
             if (score <= 0) continue;
 
-            // 让常用应用获得更高排名，且略优先匹配开始菜单 Win32 程序
-            score += _history.GetLaunchBoost(app.Id) + (app.IsUwp ? 0 : 12);
+            // 应用享有显式优先权重，且略优先 Win32 桌面应用
+            score += 120 + _history.GetLaunchBoost(app.Id) + (app.IsUwp ? 0 : 15);
             results.Add(ToSearchResult(app, score));
         }
 
@@ -326,7 +514,6 @@ public sealed class AppSearchProvider : ISearchProvider
     private static List<AppEntry> EnumerateAppsFolder()
     {
         var list = new List<AppEntry>();
-        // 在独立 STA 线程枚举 Shell.Application，避免在后台 MTA 线程调用 Shell COM 失败
         Exception? error = null;
         var t = new Thread(() =>
         {
@@ -362,7 +549,6 @@ public sealed class AppSearchProvider : ISearchProvider
 
     private static AppEntry? CreateAppsFolderEntry(string name, string rawPath)
     {
-        // 1. 解析 KnownFolder GUID 路径（如 {1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cleanmgr.exe）
         if (TryResolveKnownFolderPath(rawPath, out bool guidRecognized, out string? resolvedPath))
         {
             if (!string.IsNullOrWhiteSpace(resolvedPath) &&
@@ -381,11 +567,9 @@ public sealed class AppSearchProvider : ISearchProvider
                 };
             }
 
-            // 目录本身解析成功但目标文件已不存在，说明是残留死条目，跳过
             if (guidRecognized) return null;
         }
 
-        // 2. 普通绝对路径：若指向的本地文件/目录已不存在，同样跳过
         if (Path.IsPathRooted(rawPath))
         {
             if (!File.Exists(rawPath) && !Directory.Exists(rawPath)) return null;
@@ -402,7 +586,6 @@ public sealed class AppSearchProvider : ISearchProvider
             };
         }
 
-        // 3. 其余所有 Shell AUMID（含 *!*、Microsoft.AutoGenerated.*、com.qoder.app、Chrome 等）均通过 shell:AppsFolder 启动
         string shellUri = $"shell:AppsFolder\\{rawPath}";
         return new AppEntry
         {
@@ -476,7 +659,6 @@ public sealed class AppSearchProvider : ISearchProvider
                 }
                 catch
                 {
-                    // 兜底启动失败时静默处理
                 }
             }
         }
@@ -503,5 +685,28 @@ public sealed class AppSearchProvider : ISearchProvider
         {
         }
         return true;
+    }
+
+    public void Dispose()
+    {
+        lock (_watchLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _debounceTimer?.Dispose();
+            _debounceTimer = null;
+            foreach (var w in _watchers)
+            {
+                try
+                {
+                    w.EnableRaisingEvents = false;
+                    w.Dispose();
+                }
+                catch
+                {
+                }
+            }
+            _watchers.Clear();
+        }
     }
 }

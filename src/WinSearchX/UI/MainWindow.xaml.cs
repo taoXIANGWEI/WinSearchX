@@ -75,8 +75,25 @@ public partial class MainWindow : Window
         Deactivated += MainWindow_Deactivated;
         Loaded += (_, _) => UpdateTabPillPosition(GetActiveTab(), animate: false);
         SourceInitialized += (_, _) => ApplySkin(_config.Current.Skin, _config.Current.BackgroundOpacity, animate: false);
+        _engine.AppIndexRefreshed += OnAppIndexRefreshed;
 
         _isInitializing = false;
+    }
+
+    private void OnAppIndexRefreshed()
+    {
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsVisible || _isHiding) return;
+            if (IsLaunchpadMode)
+            {
+                RefreshHomeLaunchpad();
+            }
+            else if (_activeFilter == SearchCategory.All || _activeFilter == SearchCategory.App)
+            {
+                _ = RunSearchAsync(SearchBox.Text);
+            }
+        });
     }
 
     public IntPtr Handle => new WindowInteropHelper(this).Handle;
@@ -295,6 +312,7 @@ public partial class MainWindow : Window
         _ = Dispatcher.BeginInvoke(() => UpdateTabPillPosition(GetActiveTab(), animate: false),
             System.Windows.Threading.DispatcherPriority.Loaded);
 
+        _engine.RefreshAppsIfStale(TimeSpan.FromSeconds(45));
         _ = RunSearchAsync(SearchBox.Text);
     }
 
@@ -862,8 +880,8 @@ public partial class MainWindow : Window
                 var groups = raw
                     .Skip(1)
                     .GroupBy(r => r.Category)
-                    .OrderByDescending(g => g.Max(x => x.Score))
-                    .ThenBy(g => (int)g.Key);
+                    .OrderBy(g => GetGroupDisplayOrder(g.Key))
+                    .ThenByDescending(g => g.Max(x => x.Score));
 
                 foreach (var group in groups)
                 {
@@ -899,6 +917,17 @@ public partial class MainWindow : Window
         SearchCategory.Command => "系统命令",
         SearchCategory.Web => "网页搜索",
         _ => "其他结果"
+    };
+
+    private static int GetGroupDisplayOrder(SearchCategory category) => category switch
+    {
+        SearchCategory.Calculator => 0,
+        SearchCategory.App => 1,
+        SearchCategory.Setting => 2,
+        SearchCategory.Command => 3,
+        SearchCategory.File => 4,
+        SearchCategory.Web => 5,
+        _ => 9
     };
 
     private void ResultsList_SelectionChanged(object sender, SelectionChangedEventArgs e)

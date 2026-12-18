@@ -572,7 +572,7 @@
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock Text="WinSearchX 设置" FontSize="15.5" FontWeight="SemiBold" Foreground="#FFFFFF" VerticalAlignment="Center"/>
                                 <Border Background="#2D4CC2FF" BorderBrush="#554CC2FF" BorderThickness="1" CornerRadius="5" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                                    <TextBlock Text="v0.3.0" FontSize="10" FontWeight="SemiBold" Foreground="#7CE0FF"/>
+                                    <TextBlock Text="v0.3.1" FontSize="10" FontWeight="SemiBold" Foreground="#7CE0FF"/>
                                 </Border>
                             </StackPanel>
                             <TextBlock Text="纯原生 Windows 11 Fluent 2 搜索引擎 · 零 WebView2 依赖" FontSize="11" Foreground="#8E97A6" Margin="0,1,0,0"/>
@@ -1034,7 +1034,7 @@
                         <StackPanel x:Name="PageAbout" Visibility="Collapsed">
                             <Border Style="{StaticResource CardBorder}">
                                 <StackPanel>
-                                    <TextBlock Text="WinSearchX v0.3.0 (Fluent 2 旗舰版)" FontSize="15" FontWeight="SemiBold" Foreground="#4CC2FF" Margin="0,0,0,6"/>
+                                    <TextBlock Text="WinSearchX v0.3.1 (Fluent 2 旗舰版)" FontSize="15" FontWeight="SemiBold" Foreground="#4CC2FF" Margin="0,0,0,6"/>
                                     <TextBlock Text="专为企业终端安全/加密环境打造的高颜值纯原生 Windows 11 搜索替代品。基于 .NET 6 + WPF + Win32 构建，零 WebView2 进程、零浏览器内核加载、零 explorer.exe DLL 注入。"
                                                TextWrapping="Wrap" FontSize="12.5" Foreground="#CFD6E0" Margin="0,0,0,12"/>
                                     <WrapPanel>

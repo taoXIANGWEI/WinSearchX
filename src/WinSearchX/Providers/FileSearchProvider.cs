@@ -47,7 +47,7 @@ public sealed class FileSearchProvider : ISearchProvider
                     Path.GetFileName(trimmed.TrimEnd('\\')) is { Length: > 0 } n ? n : trimmed,
                     trimmed,
                     isDir,
-                    940,
+                    980,
                     "本地直达路径")
             });
         }
@@ -106,16 +106,18 @@ public sealed class FileSearchProvider : ISearchProvider
 
     private int ScoreEverythingHit(string query, EverythingHit hit)
     {
-        int score = PinyinHelper.MatchScore(query, hit.Name);
-        if (score <= 0) score = 480;
+        int rawMatch = PinyinHelper.MatchScore(query, hit.Name);
+        if (rawMatch <= 0) rawMatch = 460;
+
+        int score = (int)(rawMatch * 0.56);
 
         if (string.Equals(hit.Name, query, StringComparison.OrdinalIgnoreCase))
         {
-            score += 260;
+            score += 115;
         }
         else if (hit.Name.StartsWith(query, StringComparison.OrdinalIgnoreCase))
         {
-            score += 140;
+            score += 60;
         }
 
         string fullPath = hit.FullPath;
@@ -125,17 +127,17 @@ public sealed class FileSearchProvider : ISearchProvider
             fullPath.Contains(@"\Windows\WinSxS\", StringComparison.OrdinalIgnoreCase) ||
             fullPath.Contains(@"\$Recycle.Bin\", StringComparison.OrdinalIgnoreCase))
         {
-            score -= 120;
+            score -= 140;
         }
         else if (!string.IsNullOrEmpty(userProfile) &&
                  fullPath.StartsWith(userProfile, StringComparison.OrdinalIgnoreCase) &&
                  !fullPath.Contains(@"\AppData\", StringComparison.OrdinalIgnoreCase) &&
                  !fullPath.Contains(@"\.git\", StringComparison.OrdinalIgnoreCase))
         {
-            score += 60;
+            score += 35;
         }
 
-        score = Math.Max(100, score) + _history.GetLaunchBoost("file:" + fullPath);
+        score = Math.Max(100, score) + Math.Min(_history.GetLaunchBoost("file:" + fullPath), 140);
         return score;
     }
 

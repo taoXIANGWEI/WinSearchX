@@ -28,6 +28,8 @@ internal static class Program
         TestWindowsSettingsProvider();
         TestAppSearchProvider();
         TestEverythingIpcAndFileSearch();
+        TestAutoWatchNewApp();
+        TestAllTabAppPriority();
         TestSkinService();
 
         Console.WriteLine($"\n测试汇总：通过 {_passed} 项，失败 {_failed} 项。");
@@ -219,6 +221,104 @@ internal static class Program
         var rootBrush = SkinService.GetPreset("PureTransparent").CreateRootBrush(0.25) as System.Windows.Media.SolidColorBrush;
         Assert(rootBrush != null && Math.Abs(rootBrush.Color.A - Math.Round(0.25 * 255.0)) <= 1,
             "动态透明度画刷 Alpha 通道精确", $"A={rootBrush?.Color.A ?? 0}");
+    }
+
+    private static void TestAutoWatchNewApp()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "WinSearchX_AutoWatch_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var cfg = new ConfigService();
+        var hist = new HistoryService(cfg);
+        var icons = new IconService();
+        using var provider = new AppSearchProvider(icons, hist, new[] { tempDir });
+        try
+        {
+            provider.RefreshIndex();
+            using var refreshedEvent = new ManualResetEventSlim(false);
+            provider.IndexRefreshed += () => refreshedEvent.Set();
+            provider.StartAutoWatch();
+
+            string appTitle = "WSXAutoWatchApp";
+            var before = provider.SearchAsync(appTitle, CancellationToken.None).GetAwaiter().GetResult();
+            Assert(!before.Any(x => x.Title.Contains(appTitle, StringComparison.OrdinalIgnoreCase)),
+                "自动监听测试前置: 新应用尚未安装时不可搜到");
+
+            // 通过 WScript.Shell 创建新快捷方式模拟安装程序落地 .lnk
+            string lnkPath = Path.Combine(tempDir, appTitle + ".lnk");
+            Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
+            if (shellType != null)
+            {
+                dynamic shell = Activator.CreateInstance(shellType)!;
+                dynamic shortcut = shell.CreateShortcut(lnkPath);
+                shortcut.TargetPath = Environment.ProcessPath!;
+                shortcut.Save();
+            }
+
+            bool signaled = refreshedEvent.Wait(TimeSpan.FromSeconds(5));
+            var after = provider.SearchAsync(appTitle, CancellationToken.None).GetAwaiter().GetResult();
+            string diag = $"Exists={File.Exists(lnkPath)}, Disp={Win32Interop.GetShellDisplayName(lnkPath)}, Target={Win32Interop.ResolveShortcutTarget(lnkPath)}, Triggered={signaled}, Hits={after.Count}";
+            Assert(signaled && after.Any(x => x.Title.Equals(appTitle, StringComparison.OrdinalIgnoreCase)),
+                "新安装应用无需手动刷新即可自动索引搜到", diag);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
+    }
+
+    private static void TestAllTabAppPriority()
+    {
+        var cfg = new ConfigService();
+        var hist = new HistoryService(cfg);
+        var icons = new IconService();
+        using var appProvider = new AppSearchProvider(icons, hist);
+        var fileProvider = new FileSearchProvider(cfg, icons, hist);
+        var settingsProvider = new WindowsSettingsProvider(hist);
+        var calcProvider = new CalculatorProvider();
+        var cmdProvider = new SystemCommandProvider(() => { }, () => { }, () => { });
+        var webProvider = new WebSearchProvider(cfg);
+        var engine = new SearchEngine(appProvider, fileProvider, settingsProvider, calcProvider, cmdProvider, webProvider, hist);
+
+        appProvider.RefreshIndex();
+
+        // 搜索常见同时存在应用和文件的关键词 "Edge"
+        var edgeRes = engine.SearchAsync("Edge", SearchCategory.All, CancellationToken.None).GetAwaiter().GetResult();
+        int firstApp = -1, lastApp = -1, firstFile = int.MaxValue;
+        for (int i = 0; i < edgeRes.Count; i++)
+        {
+            if (edgeRes[i].Category == SearchCategory.App)
+            {
+                if (firstApp < 0) firstApp = i;
+                lastApp = i;
+            }
+            else if (edgeRes[i].Category == SearchCategory.File && firstFile == int.MaxValue)
+            {
+                firstFile = i;
+            }
+        }
+        Assert(firstApp == 0 && (firstFile == int.MaxValue || lastApp < firstFile),
+            "“全部”标签排序: 应用严格优先于文件",
+            $"FirstApp={firstApp}, LastApp={lastApp}, FirstFile={(firstFile == int.MaxValue ? "None" : firstFile.ToString())}");
+
+        // 若本机存在 Everything，验证输入纯文件关键词（同时有应用和文件的词）如 "Microsoft" 时应用也全在文件前
+        if (EverythingIpc.IsAvailable(out bool dbLoaded) && dbLoaded)
+        {
+            var msRes = engine.SearchAsync("Microsoft", SearchCategory.All, CancellationToken.None).GetAwaiter().GetResult();
+            int maxAppIdx = -1, minFileIdx = int.MaxValue;
+            for (int i = 0; i < msRes.Count; i++)
+            {
+                if (msRes[i].Category == SearchCategory.App) maxAppIdx = Math.Max(maxAppIdx, i);
+                if (msRes[i].Category == SearchCategory.File) minFileIdx = Math.Min(minFileIdx, i);
+            }
+            Assert(maxAppIdx >= 0 && (minFileIdx == int.MaxValue || maxAppIdx < minFileIdx),
+                "Everything 混合命中排序: Microsoft 全部应用均排在文件之前",
+                $"MaxAppIdx={maxAppIdx}, MinFileIdx={(minFileIdx == int.MaxValue ? "None" : minFileIdx.ToString())}");
+        }
+
+        // 验证直接输入本地路径时直达文件/文件夹仍居首位
+        var pathRes = engine.SearchAsync(AppContext.BaseDirectory.TrimEnd('\\'), SearchCategory.All, CancellationToken.None).GetAwaiter().GetResult();
+        Assert(pathRes.Count > 0 && pathRes[0].Category == SearchCategory.File,
+            "直接输入本地绝对路径时优先直达文件/目录", pathRes.FirstOrDefault()?.Title);
     }
 
     private static void TestColorAndCalcPreview()
