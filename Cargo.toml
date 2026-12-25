@@ -1,8 +1,8 @@
 [package]
 name = "winsearchx"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2021"
-description = "纯原生 Rust Windows 11 搜索替代工具（Win32 + Direct2D + DirectWrite + DirectComposition，零 WebView2 依赖）"
+description = "纯原生 Rust Windows 11 搜索替代工具（Win32 + 软件 Direct2D + UpdateLayeredWindow + 内置 NTFS MFT/USN，零 D3D11 驱动/零 WebView2）"
 license = "MIT"
 repository = "https://github.com/taoXIANGWEI/WinSearchX"
 
@@ -24,11 +24,7 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Direct2D",
     "Win32_Graphics_Direct2D_Common",
-    "Win32_Graphics_Direct3D",
-    "Win32_Graphics_Direct3D11",
-    "Win32_Graphics_DirectComposition",
     "Win32_Graphics_DirectWrite",
-    "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Graphics_Imaging",
@@ -38,6 +34,7 @@ windows = { version = "0.58", features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_DataExchange",
     "Win32_System_IO",
+    "Win32_System_Ioctl",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",

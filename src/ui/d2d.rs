@@ -1,50 +1,42 @@
 use crate::native::icons::BgraIcon;
 use crate::skins::Rgba;
 use std::collections::HashMap;
-use windows::core::{Interface, Result, HSTRING};
+use std::ffi::c_void;
+use windows::core::{Result, HSTRING};
 use windows::Foundation::Numerics::Matrix3x2;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT,
     D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1Bitmap1, ID2D1Device, ID2D1DeviceContext, ID2D1Factory1,
-    ID2D1LinearGradientBrush, ID2D1RadialGradientBrush, ID2D1RenderTarget, ID2D1SolidColorBrush,
-    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-    D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES, D2D1_BITMAP_PROPERTIES1,
-    D2D1_DEVICE_CONTEXT_OPTIONS_NONE, D2D1_DRAW_TEXT_OPTIONS_CLIP,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1LinearGradientBrush,
+    ID2D1RadialGradientBrush, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_DRAW_TEXT_OPTIONS_CLIP,
     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP,
-    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_GAMMA_2_2, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
-    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
-};
-use windows::Win32::Graphics::Direct3D::{
-    D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_10_0, D3D_FEATURE_LEVEL_11_0,
-};
-use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
-};
-use windows::Win32::Graphics::DirectComposition::{
-    DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_FEATURE_LEVEL_DEFAULT, D2D1_GAMMA_2_2,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_ROUNDED_RECT, D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT, DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_MEDIUM,
-    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_PARAGRAPH_ALIGNMENT,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_TEXT_ALIGNMENT,
-    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
-    DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-    DWRITE_WORD_WRAPPING_NO_WRAP, DWRITE_WORD_WRAPPING_WRAP,
+    DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_MEASURING_MODE_NATURAL,
+    DWRITE_PARAGRAPH_ALIGNMENT, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
+    DWRITE_TEXT_ALIGNMENT, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING,
+    DWRITE_TRIMMING_GRANULARITY_CHARACTER, DWRITE_WORD_WRAPPING_NO_WRAP,
+    DWRITE_WORD_WRAPPING_WRAP,
 };
-use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
+    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
+    DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
 };
-use windows::Win32::Graphics::Dxgi::{
-    IDXGIDevice, IDXGIDevice3, IDXGIFactory2, IDXGISurface, IDXGISwapChain1, DXGI_PRESENT,
-    DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG,
-    DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
-};
+use windows::Win32::UI::WindowsAndMessaging::{UpdateLayeredWindow, ULW_ALPHA};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextWeight {
@@ -142,19 +134,18 @@ pub fn to_d2d_color(c: Rgba) -> D2D1_COLOR_F {
     }
 }
 
-/// 基于 Direct3D11 + Direct2D + DirectWrite + DirectComposition 的逐像素透明渲染表面。
+/// 零 D3D11 / 零 GPU 驱动依赖的轻量级软件 Direct2D + UpdateLayeredWindow 透明渲染表面。
+/// 完全不加载 d3d11.dll / dxgi.dll / NVIDIA/AMD/Intel 驱动栈，显著降低常驻内存。
 pub struct D2dSurface {
-    _d3d_device: ID3D11Device,
-    _d2d_factory: ID2D1Factory1,
-    _d2d_device: ID2D1Device,
-    pub ctx: ID2D1DeviceContext,
+    hwnd: HWND,
+    _d2d_factory: ID2D1Factory,
+    rt: ID2D1DCRenderTarget,
     pub dwrite: IDWriteFactory,
-    swap_chain: IDXGISwapChain1,
-    _dcomp_device: IDCompositionDevice,
-    _dcomp_target: IDCompositionTarget,
-    _dcomp_visual: IDCompositionVisual,
-    target_bitmap: Option<ID2D1Bitmap1>,
     solid_brush: ID2D1SolidColorBrush,
+    mem_dc: HDC,
+    hbmp: HBITMAP,
+    old_bmp: HGDIOBJ,
+    dib_bits: *mut u8,
     bitmap_cache: HashMap<String, ID2D1Bitmap>,
     format_cache: HashMap<(u32, u8, u8, u8, bool), IDWriteTextFormat>,
     pub width_px: u32,
@@ -167,76 +158,30 @@ impl D2dSurface {
     pub fn new(hwnd: HWND, width_px: u32, height_px: u32, dpi_scale: f32) -> Result<Self> {
         let w = width_px.max(1);
         let h = height_px.max(1);
-        let dpi = (dpi_scale.max(0.5)) * 96.0;
+        let dpi = dpi_scale.max(0.5) * 96.0;
 
         unsafe {
-            let feature_levels = [D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_0];
-            let mut d3d_opt: Option<ID3D11Device> = None;
-            let hw = D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
-                None,
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                Some(&feature_levels),
-                D3D11_SDK_VERSION,
-                Some(&mut d3d_opt),
-                None,
-                None,
-            );
-            if hw.is_err() || d3d_opt.is_none() {
-                D3D11CreateDevice(
-                    None,
-                    D3D_DRIVER_TYPE_WARP,
-                    None,
-                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                    Some(&feature_levels),
-                    D3D11_SDK_VERSION,
-                    Some(&mut d3d_opt),
-                    None,
-                    None,
-                )?;
-            }
-            let d3d_device = d3d_opt.unwrap();
-            let dxgi_device: IDXGIDevice = d3d_device.cast()?;
-
-            let d2d_factory: ID2D1Factory1 =
+            let d2d_factory: ID2D1Factory =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
-            let d2d_device = d2d_factory.CreateDevice(&dxgi_device)?;
-            let ctx = d2d_device.CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
 
-            let dxgi_adapter = dxgi_device.GetAdapter()?;
-            let dxgi_factory: IDXGIFactory2 = dxgi_adapter.GetParent()?;
-
-            let desc = DXGI_SWAP_CHAIN_DESC1 {
-                Width: w,
-                Height: h,
-                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                Stereo: false.into(),
-                SampleDesc: DXGI_SAMPLE_DESC {
-                    Count: 1,
-                    Quality: 0,
+            let rt_props = D2D1_RENDER_TARGET_PROPERTIES {
+                r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
                 },
-                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 2,
-                Scaling: DXGI_SCALING_STRETCH,
-                SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-                AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
-                Flags: 0,
+                dpiX: dpi,
+                dpiY: dpi,
+                usage: D2D1_RENDER_TARGET_USAGE_NONE,
+                minLevel: D2D1_FEATURE_LEVEL_DEFAULT,
             };
-
-            let swap_chain = dxgi_factory.CreateSwapChainForComposition(&d3d_device, &desc, None)?;
-
-            let dcomp_device: IDCompositionDevice = DCompositionCreateDevice(&dxgi_device)?;
-            let dcomp_target = dcomp_device.CreateTargetForHwnd(hwnd, true)?;
-            let dcomp_visual = dcomp_device.CreateVisual()?;
-            dcomp_visual.SetContent(&swap_chain)?;
-            dcomp_target.SetRoot(&dcomp_visual)?;
-            dcomp_device.Commit()?;
+            let rt = d2d_factory.CreateDCRenderTarget(&rt_props)?;
+            // 透明分层窗口上使用灰度抗锯齿，避免 ClearType RGB 亚像素产生黑边
+            rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
 
             let dwrite: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
-            let solid_brush = ctx.CreateSolidColorBrush(&to_d2d_color(Rgba::TRANSPARENT), None)?;
+            let solid_brush = rt.CreateSolidColorBrush(&to_d2d_color(Rgba::TRANSPARENT), None)?;
 
-            // 检测 Win11 Segoe Fluent Icons 是否可用
             let icon_font_name = if has_font_family(&dwrite, "Segoe Fluent Icons") {
                 "Segoe Fluent Icons"
             } else {
@@ -244,17 +189,15 @@ impl D2dSurface {
             };
 
             let mut surface = Self {
-                _d3d_device: d3d_device,
+                hwnd,
                 _d2d_factory: d2d_factory,
-                _d2d_device: d2d_device,
-                ctx,
+                rt,
                 dwrite,
-                swap_chain,
-                _dcomp_device: dcomp_device,
-                _dcomp_target: dcomp_target,
-                _dcomp_visual: dcomp_visual,
-                target_bitmap: None,
                 solid_brush,
+                mem_dc: HDC::default(),
+                hbmp: HBITMAP::default(),
+                old_bmp: HGDIOBJ::default(),
+                dib_bits: std::ptr::null_mut(),
                 bitmap_cache: HashMap::new(),
                 format_cache: HashMap::new(),
                 width_px: w,
@@ -262,7 +205,7 @@ impl D2dSurface {
                 dpi,
                 icon_font_name,
             };
-            surface.bind_backbuffer()?;
+            surface.ensure_buffers(w, h)?;
             Ok(surface)
         }
     }
@@ -276,54 +219,95 @@ impl D2dSurface {
         let h = height_px.max(1);
         let dpi = dpi_scale.max(0.5) * 96.0;
         self.dpi = dpi;
-        if w == self.width_px && h == self.height_px {
-            unsafe {
-                self.ctx.SetDpi(dpi, dpi);
-            }
-            return Ok(());
-        }
         unsafe {
-            self.ctx.SetTarget(None);
-            self.target_bitmap = None;
-            self.swap_chain.ResizeBuffers(
-                2,
-                w,
-                h,
-                DXGI_FORMAT_B8G8R8A8_UNORM,
-                DXGI_SWAP_CHAIN_FLAG(0),
-            )?;
+            self.rt.SetDpi(dpi, dpi);
+        }
+        if !self.mem_dc.0.is_null() && !self.hbmp.0.is_null() && w == self.width_px && h == self.height_px {
+            return Ok(());
         }
         self.width_px = w;
         self.height_px = h;
-        self.bind_backbuffer()
+        self.ensure_buffers(w, h)
     }
 
-    fn bind_backbuffer(&mut self) -> Result<()> {
+    /// 窗口隐藏后主动释放 DIBSection 像素缓冲与 Direct2D 临时位图缓存。
+    pub fn release_buffers(&mut self) {
+        self.bitmap_cache.clear();
         unsafe {
-            let back: IDXGISurface = self.swap_chain.GetBuffer(0)?;
-            let props = D2D1_BITMAP_PROPERTIES1 {
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            if !self.mem_dc.0.is_null() {
+                if !self.old_bmp.0.is_null() {
+                    SelectObject(self.mem_dc, self.old_bmp);
+                    self.old_bmp = HGDIOBJ::default();
+                }
+                if !self.hbmp.0.is_null() {
+                    let _ = DeleteObject(self.hbmp);
+                    self.hbmp = HBITMAP::default();
+                }
+                let _ = DeleteDC(self.mem_dc);
+                self.mem_dc = HDC::default();
+            }
+        }
+        self.dib_bits = std::ptr::null_mut();
+    }
+
+    /// 兼容旧调用点名称。
+    pub fn trim(&mut self) {
+        self.release_buffers();
+    }
+
+    fn ensure_buffers(&mut self, w: u32, h: u32) -> Result<()> {
+        self.release_buffers();
+        unsafe {
+            let screen_dc = GetDC(None);
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            let bi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w as i32,
+                    biHeight: -(h as i32), // 自上而下 DIB
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
                 },
-                dpiX: self.dpi,
-                dpiY: self.dpi,
-                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
                 ..Default::default()
             };
-            let bmp = self.ctx.CreateBitmapFromDxgiSurface(&back, Some(&props))?;
-            self.ctx.SetTarget(&bmp);
-            self.ctx.SetDpi(self.dpi, self.dpi);
-            self.target_bitmap = Some(bmp);
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let hbmp = CreateDIBSection(mem_dc, &bi, DIB_RGB_COLORS, &mut bits, None, 0)?;
+            ReleaseDC(None, screen_dc);
+            let old_bmp = SelectObject(mem_dc, hbmp);
+
+            self.mem_dc = mem_dc;
+            self.hbmp = hbmp;
+            self.old_bmp = old_bmp;
+            self.dib_bits = bits as *mut u8;
+            self.width_px = w;
+            self.height_px = h;
+
+            let rc = RECT {
+                left: 0,
+                top: 0,
+                right: w as i32,
+                bottom: h as i32,
+            };
+            self.rt.BindDC(self.mem_dc, &rc)?;
+            self.rt.SetDpi(self.dpi, self.dpi);
             Ok(())
         }
     }
 
-    pub fn begin_draw(&self) {
+    pub fn begin_draw(&mut self) {
+        if self.mem_dc.0.is_null() || self.hbmp.0.is_null() {
+            let _ = self.ensure_buffers(self.width_px.max(1), self.height_px.max(1));
+        }
         unsafe {
-            self.ctx.BeginDraw();
-            self.ctx.SetTransform(&Matrix3x2::identity());
-            self.ctx.Clear(Some(&D2D1_COLOR_F {
+            if !self.dib_bits.is_null() {
+                let len = (self.width_px as usize) * (self.height_px as usize) * 4;
+                std::ptr::write_bytes(self.dib_bits, 0, len);
+            }
+            self.rt.BeginDraw();
+            self.rt.SetTransform(&Matrix3x2::identity());
+            self.rt.Clear(Some(&D2D1_COLOR_F {
                 r: 0.0,
                 g: 0.0,
                 b: 0.0,
@@ -334,35 +318,58 @@ impl D2dSurface {
 
     pub fn end_draw(&self) -> Result<()> {
         unsafe {
-            self.ctx.EndDraw(None, None)?;
-            self.swap_chain.Present(1, DXGI_PRESENT(0)).ok()?;
+            self.rt.EndDraw(None, None)?;
+            if !self.hwnd.0.is_null() && !self.mem_dc.0.is_null() {
+                let size = SIZE {
+                    cx: self.width_px as i32,
+                    cy: self.height_px as i32,
+                };
+                let pt_src = POINT { x: 0, y: 0 };
+                let blend = BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: 255,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                };
+                let _ = UpdateLayeredWindow(
+                    self.hwnd,
+                    None,
+                    None,
+                    Some(&size),
+                    self.mem_dc,
+                    Some(&pt_src),
+                    COLORREF(0),
+                    Some(&blend),
+                    ULW_ALPHA,
+                );
+            }
             Ok(())
         }
     }
 
     pub fn set_transform(&self, m: Matrix3x2) {
         unsafe {
-            self.ctx.SetTransform(&m);
+            self.rt.SetTransform(&m);
         }
     }
 
     pub fn push_clip(&self, rect: RectF) {
         unsafe {
-            self.ctx
-                .PushAxisAlignedClip(&rect.to_d2d(), windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            self.rt
+                .PushAxisAlignedClip(&rect.to_d2d(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         }
     }
 
     pub fn pop_clip(&self) {
         unsafe {
-            self.ctx.PopAxisAlignedClip();
+            self.rt.PopAxisAlignedClip();
         }
     }
 
     pub fn fill_rect(&self, rect: RectF, color: Rgba) {
         unsafe {
             self.solid_brush.SetColor(&to_d2d_color(color));
-            self.ctx.FillRectangle(&rect.to_d2d(), &self.solid_brush);
+            self.rt.FillRectangle(&rect.to_d2d(), &self.solid_brush);
         }
     }
 
@@ -374,7 +381,7 @@ impl D2dSurface {
                 radiusX: radius,
                 radiusY: radius,
             };
-            self.ctx.FillRoundedRectangle(&rr, &self.solid_brush);
+            self.rt.FillRoundedRectangle(&rr, &self.solid_brush);
         }
     }
 
@@ -386,7 +393,7 @@ impl D2dSurface {
                 radiusX: radius,
                 radiusY: radius,
             };
-            self.ctx
+            self.rt
                 .DrawRoundedRectangle(&rr, &self.solid_brush, width, None);
         }
     }
@@ -407,12 +414,10 @@ impl D2dSurface {
                     color: to_d2d_color(c),
                 })
                 .collect();
-            let Ok(coll) = ID2D1RenderTarget::CreateGradientStopCollection(
-                &self.ctx,
-                &d2d_stops,
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            ) else {
+            let Ok(coll) =
+                self.rt
+                    .CreateGradientStopCollection(&d2d_stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            else {
                 return;
             };
             let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
@@ -423,7 +428,7 @@ impl D2dSurface {
                 endPoint: D2D_POINT_2F { x: end.0, y: end.1 },
             };
             let Ok(brush): Result<ID2D1LinearGradientBrush> =
-                self.ctx.CreateLinearGradientBrush(&props, None, &coll)
+                self.rt.CreateLinearGradientBrush(&props, None, &coll)
             else {
                 return;
             };
@@ -432,7 +437,7 @@ impl D2dSurface {
                 radiusX: radius,
                 radiusY: radius,
             };
-            self.ctx.FillRoundedRectangle(&rr, &brush);
+            self.rt.FillRoundedRectangle(&rr, &brush);
         }
     }
 
@@ -452,12 +457,10 @@ impl D2dSurface {
                     color: to_d2d_color(c1.with_opacity(0.0)),
                 },
             ];
-            let Ok(coll) = ID2D1RenderTarget::CreateGradientStopCollection(
-                &self.ctx,
-                &d2d_stops,
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            ) else {
+            let Ok(coll) =
+                self.rt
+                    .CreateGradientStopCollection(&d2d_stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            else {
                 return;
             };
             let props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES {
@@ -467,7 +470,7 @@ impl D2dSurface {
                 radiusY: radius,
             };
             let Ok(brush): Result<ID2D1RadialGradientBrush> =
-                self.ctx.CreateRadialGradientBrush(&props, None, &coll)
+                self.rt.CreateRadialGradientBrush(&props, None, &coll)
             else {
                 return;
             };
@@ -476,7 +479,7 @@ impl D2dSurface {
                 radiusX: radius,
                 radiusY: radius,
             };
-            self.ctx.FillEllipse(&ellipse, &brush);
+            self.rt.FillEllipse(&ellipse, &brush);
         }
     }
 
@@ -488,7 +491,7 @@ impl D2dSurface {
                 radiusX: r,
                 radiusY: r,
             };
-            self.ctx.FillEllipse(&ellipse, &self.solid_brush);
+            self.rt.FillEllipse(&ellipse, &self.solid_brush);
         }
     }
 
@@ -500,7 +503,13 @@ impl D2dSurface {
         valign: VAlign,
         wrap: bool,
     ) -> Option<IDWriteTextFormat> {
-        let key = ((size * 10.0).round() as u32, weight as u8, halign as u8, valign as u8, wrap);
+        let key = (
+            (size * 10.0).round() as u32,
+            weight as u8,
+            halign as u8,
+            valign as u8,
+            wrap,
+        );
         if let Some(f) = self.format_cache.get(&key) {
             return Some(f.clone());
         }
@@ -567,6 +576,7 @@ impl D2dSurface {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_text(
         &mut self,
         text: &str,
@@ -587,18 +597,19 @@ impl D2dSurface {
         let wide: Vec<u16> = text.encode_utf16().collect();
         unsafe {
             self.solid_brush.SetColor(&to_d2d_color(color));
-            self.ctx.DrawText(
+            self.rt.DrawText(
                 &wide,
                 &fmt,
                 &rect.to_d2d(),
                 &self.solid_brush,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_MEASURING_MODE_NATURAL,
             );
         }
     }
 
     /// 绘制带关键词/拼音高亮区间的文本。
+    #[allow(clippy::too_many_arguments)]
     pub fn draw_text_highlighted(
         &mut self,
         text: &str,
@@ -626,7 +637,8 @@ impl D2dSurface {
             else {
                 return;
             };
-            if let Ok(hl_brush) = self.ctx.CreateSolidColorBrush(&to_d2d_color(highlight_color), None) {
+            if let Ok(hl_brush) = self.rt.CreateSolidColorBrush(&to_d2d_color(highlight_color), None)
+            {
                 for &(start, len) in ranges_u16 {
                     if len == 0 {
                         continue;
@@ -640,7 +652,7 @@ impl D2dSurface {
                 }
             }
             self.solid_brush.SetColor(&to_d2d_color(color));
-            self.ctx.DrawTextLayout(
+            self.rt.DrawTextLayout(
                 D2D_POINT_2F {
                     x: rect.x,
                     y: rect.y,
@@ -680,13 +692,13 @@ impl D2dSurface {
         let wide: Vec<u16> = glyph.encode_utf16().collect();
         unsafe {
             self.solid_brush.SetColor(&to_d2d_color(color));
-            self.ctx.DrawText(
+            self.rt.DrawText(
                 &wide,
                 &fmt,
                 &rect.to_d2d(),
                 &self.solid_brush,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                windows::Win32::Graphics::DirectWrite::DWRITE_MEASURING_MODE_NATURAL,
+                DWRITE_MEASURING_MODE_NATURAL,
             );
         }
     }
@@ -695,7 +707,7 @@ impl D2dSurface {
         let bmp = if let Some(existing) = self.bitmap_cache.get(key) {
             existing.clone()
         } else {
-            if self.bitmap_cache.len() > 220 {
+            if self.bitmap_cache.len() > 160 {
                 self.bitmap_cache.clear();
             }
             let props = D2D1_BITMAP_PROPERTIES {
@@ -707,8 +719,7 @@ impl D2dSurface {
                 dpiY: 96.0,
             };
             let created = unsafe {
-                ID2D1RenderTarget::CreateBitmap(
-                    &self.ctx,
+                self.rt.CreateBitmap(
                     D2D_SIZE_U {
                         width: icon.width,
                         height: icon.height,
@@ -725,8 +736,7 @@ impl D2dSurface {
             b
         };
         unsafe {
-            ID2D1RenderTarget::DrawBitmap(
-                &self.ctx,
+            self.rt.DrawBitmap(
                 &bmp,
                 Some(&rect.to_d2d()),
                 1.0,
@@ -739,14 +749,11 @@ impl D2dSurface {
     pub fn clear_image_cache_prefix(&mut self, prefix: &str) {
         self.bitmap_cache.retain(|k, _| !k.starts_with(prefix));
     }
+}
 
-    /// 窗口隐藏后主动通知 DXGI 回收临时 GPU 显存与驱动缓冲。
-    pub fn trim(&self) {
-        unsafe {
-            if let Ok(dxgi3) = self._d3d_device.cast::<IDXGIDevice3>() {
-                dxgi3.Trim();
-            }
-        }
+impl Drop for D2dSurface {
+    fn drop(&mut self) {
+        self.release_buffers();
     }
 }
 

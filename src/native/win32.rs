@@ -35,8 +35,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::{
     IShellLinkW, SHBindToParent, SHEmptyRecycleBinW, SHGetFileInfoW, SHParseDisplayName,
-    ShellExecuteExW, ShellExecuteW, ShellLink, IShellFolder, SEE_MASK_INVOKEIDLIST,
-    SHELLEXECUTEINFOW, SHFILEINFOW, SHGFI_DISPLAYNAME,
+    ShellExecuteExW, ShellExecuteW, ShellLink, IShellFolder, SEE_MASK_FLAG_NO_UI,
+    SEE_MASK_INVOKEIDLIST, SHELLEXECUTEINFOW, SHFILEINFOW, SHGFI_DISPLAYNAME,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, ChangeWindowMessageFilterEx, FindWindowExW, GetClassNameW, GetCursorPos,
@@ -384,6 +384,54 @@ pub fn open_properties(path: &str) -> bool {
         };
         ShellExecuteExW(&mut info).is_ok()
     }
+}
+
+/// 静默尝试触发标准 Shell 动词（如 `"pintostartscreen"` / `"taskbarpin"`）。
+pub fn try_invoke_shell_verb(target: &str, verb: &str) -> bool {
+    unsafe {
+        let verb_w = HSTRING::from(verb);
+        let file_w = HSTRING::from(target);
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_INVOKEIDLIST | SEE_MASK_FLAG_NO_UI,
+            lpVerb: PCWSTR(verb_w.as_ptr()),
+            lpFile: PCWSTR(file_w.as_ptr()),
+            nShow: SW_SHOW.0,
+            ..Default::default()
+        };
+        ShellExecuteExW(&mut info).is_ok()
+    }
+}
+
+/// 固定到“开始”屏幕；若 Windows 11 限制静默固定，则自动定位文件或打开 `shell:AppsFolder`。
+pub fn pin_to_start_or_locate(launch_target: &str, local_path: Option<&str>) -> bool {
+    let probe = local_path.unwrap_or(launch_target);
+    if try_invoke_shell_verb(probe, "pintostartscreen") {
+        return true;
+    }
+    if let Some(p) = local_path {
+        open_in_explorer_select(p)
+    } else {
+        shell_open("explorer.exe", Some("shell:AppsFolder"), false)
+    }
+}
+
+/// 固定到任务栏；若 Windows 11 限制静默固定，则自动定位文件或打开 `shell:AppsFolder`。
+pub fn pin_to_taskbar_or_locate(launch_target: &str, local_path: Option<&str>) -> bool {
+    let probe = local_path.unwrap_or(launch_target);
+    if try_invoke_shell_verb(probe, "taskbarpin") {
+        return true;
+    }
+    if let Some(p) = local_path {
+        open_in_explorer_select(p)
+    } else {
+        shell_open("explorer.exe", Some("shell:AppsFolder"), false)
+    }
+}
+
+/// 打开 Windows“已安装的应用”设置页面（用于应用设置与安全卸载）。
+pub fn open_installed_apps_settings() -> bool {
+    shell_open("ms-settings:appsfeatures", None, false)
 }
 
 /// 复制 UTF-16 文本到系统剪贴板。

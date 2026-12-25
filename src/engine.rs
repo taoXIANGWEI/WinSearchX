@@ -41,6 +41,14 @@ impl SearchEngine {
         self.files.is_everything_ready()
     }
 
+    pub fn ntfs_status(&self) -> crate::native::ntfs::NtfsIndexStatus {
+        self.files.ntfs_status()
+    }
+
+    pub fn rebuild_ntfs(&self) {
+        self.files.rebuild_ntfs();
+    }
+
     pub fn indexed_app_count(&self) -> usize {
         self.apps.indexed_count()
     }
@@ -52,6 +60,7 @@ impl SearchEngine {
     pub fn warm_up(&self) {
         let apps = self.apps.clone();
         let files = self.files.clone();
+        files.start_ntfs();
         thread::spawn(move || {
             apps.refresh_index();
             files.warm_fallback_index();
@@ -181,6 +190,7 @@ impl SearchEngine {
 
     pub fn dispose(&self) {
         self.apps.dispose();
+        self.files.dispose();
     }
 }
 

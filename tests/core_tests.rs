@@ -207,3 +207,109 @@ fn test_app_watcher_clean_lifecycle() {
     apps.dispose();
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn test_ntfs_volume_detection_and_compact_index() {
+    use winsearchx::native::ntfs::{list_ntfs_fixed_volumes, VolumeIndex};
+
+    // 确认能检测到至少一个固定 NTFS 卷（CI 与本机 Windows 均满足）
+    let vols = list_ntfs_fixed_volumes();
+    assert!(!vols.is_empty(), "应至少检测到 1 个固定 NTFS 卷");
+
+    // 构建模拟多级目录树，验证 FRN 父链还原、大小写不敏感匹配、路径片段过滤与增量重命名/删除
+    const ROOT: u64 = 0x0005_0000_0000_0005;
+    let mut idx = VolumeIndex::new('D');
+    idx.upsert_node(10, ROOT, "Projects", true);
+    idx.upsert_node(20, 10, "WinSearchX", true);
+    idx.upsert_node(30, 20, "src", true);
+    idx.upsert_node(40, 30, "ntfs_engine.rs", false);
+    idx.upsert_node(41, 30, "$MFT", false); // 系统保留项应被忽略
+
+    assert_eq!(idx.entry_count(), 4);
+
+    let mut hits = Vec::new();
+    idx.search("ntfs_engine", 10, &mut hits);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].full_path, r"D:\Projects\WinSearchX\src\ntfs_engine.rs");
+
+    // 路径片段过滤
+    hits.clear();
+    idx.search(r"WinSearchX\src\ntfs", 10, &mut hits);
+    assert_eq!(hits.len(), 1);
+
+    // 模拟 USN 重命名
+    idx.upsert_node(40, 30, "ntfs_fast.rs", false);
+    hits.clear();
+    idx.search("ntfs_engine", 10, &mut hits);
+    assert!(hits.is_empty());
+    idx.search("ntfs_fast", 10, &mut hits);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].full_path, r"D:\Projects\WinSearchX\src\ntfs_fast.rs");
+
+    // 模拟 USN 删除
+    idx.remove_node(40);
+    hits.clear();
+    idx.search("ntfs_fast", 10, &mut hits);
+    assert!(hits.is_empty());
+}
+
+#[test]
+fn test_file_search_engine_config_default() {
+    let cfg = AppConfig::default();
+    assert_eq!(cfg.file_search_engine, "Auto");
+    let legacy: AppConfig = serde_json::from_str(r#"{"Skin":"Acrylic"}"#).unwrap();
+    assert_eq!(legacy.file_search_engine, "Auto");
+}
+
+#[test]
+fn test_remove_from_recent_and_rich_app_actions() {
+    let dir = temp_test_dir("recent_hide");
+    let cfg = ConfigService::load_from_dir(dir.clone());
+    let hist = HistoryService::new(cfg.clone());
+    let apps = AppSearchProvider::new(hist.clone(), Vec::new());
+    apps.refresh_index();
+
+    let initial = apps.get_recent_or_popular_apps(6);
+    assert!(!initial.is_empty(), "应返回至少 1 个应用用于测试");
+
+    let target = initial[0].clone();
+    let titles: Vec<&str> = target
+        .secondary_actions
+        .iter()
+        .map(|a| a.title.as_str())
+        .collect();
+    for expected in [
+        "以管理员身份运行",
+        "固定到“开始”屏幕",
+        "固定到任务栏",
+        "应用设置",
+        "卸载",
+        "从列表中移除",
+    ] {
+        assert!(
+            titles.contains(&expected),
+            "应用菜单缺少快捷操作：{expected}，实际为：{titles:?}"
+        );
+    }
+
+    // 验证“从列表中移除”会持久化 HiddenRecentIds 并立即过滤首页列表
+    let target_id = target.id.clone();
+    hist.record_launch(&target_id);
+    assert!(!hist.is_hidden_recent(&target_id));
+
+    hist.remove_from_recent(&target_id);
+    assert!(hist.is_hidden_recent(&target_id));
+    assert!(cfg.get().hidden_recent_ids.contains(&target_id));
+    let after_hide = apps.get_recent_or_popular_apps(20);
+    assert!(
+        after_hide.iter().all(|r| r.id != target_id),
+        "隐藏的应用不应继续出现在最近使用列表中"
+    );
+
+    // 重新启动该应用应自动解除隐藏
+    hist.record_launch(&target_id);
+    assert!(!hist.is_hidden_recent(&target_id));
+
+    apps.dispose();
+    let _ = fs::remove_dir_all(dir);
+}

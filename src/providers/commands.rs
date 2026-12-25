@@ -34,7 +34,16 @@ pub fn get_quick_toggle_action() -> SearchResult {
             win32::send_volume_mute_key();
             true
         }),
-        secondary_actions: Vec::new(),
+        secondary_actions: vec![
+            SearchAction::new("打开声音设置", "\u{E767}", "", false, || {
+                win32::shell_open("ms-settings:sound", None, false);
+                true
+            }),
+            SearchAction::new("音量合成器", "\u{E9E9}", "", false, || {
+                win32::shell_open("ms-settings:apps-volume", None, false);
+                true
+            }),
+        ],
         relative_time_text: String::new(),
         is_quick_action: true,
         highlight_query: None,

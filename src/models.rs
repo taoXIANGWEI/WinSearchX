@@ -30,6 +30,8 @@ pub struct AppConfig {
     pub start_with_windows: bool,
     /// 默认网页搜索引擎（Bing / Baidu / Google / GitHub）。
     pub web_search_engine: String,
+    /// 文件搜索引擎策略：Auto（内置 NTFS MFT → Everything → 目录索引）/ NtfsBuiltin / Everything / DirectoryIndex。
+    pub file_search_engine: String,
     /// 文件搜索最大返回条数。
     pub max_file_results: usize,
     /// 最近搜索关键词列表。
@@ -38,6 +40,8 @@ pub struct AppConfig {
     pub launch_counts: HashMap<String, i32>,
     /// 各搜索项最近一次启动 UTC 时间戳（.NET DateTime.Ticks，兼容旧数据）。
     pub last_launch_utc_ticks: HashMap<String, i64>,
+    /// 从“最近使用”列表中手动移除并隐藏的应用 ID 列表。
+    pub hidden_recent_ids: Vec<String>,
 }
 
 impl Default for AppConfig {
@@ -55,10 +59,12 @@ impl Default for AppConfig {
             auto_adapt_start_menu_size: true,
             start_with_windows: false,
             web_search_engine: "Bing".to_string(),
+            file_search_engine: "Auto".to_string(),
             max_file_results: 50,
             recent_queries: Vec::new(),
             launch_counts: HashMap::new(),
             last_launch_utc_ticks: HashMap::new(),
+            hidden_recent_ids: Vec::new(),
         }
     }
 }
@@ -101,6 +107,8 @@ pub struct SearchAction {
     pub show_in_preview: bool,
     pub is_danger: bool,
     pub separator_before: bool,
+    pub refresh_list: bool,
+    pub toast_message: Option<String>,
     pub execute: ActionFn,
 }
 
@@ -119,6 +127,8 @@ impl SearchAction {
             show_in_preview,
             is_danger: false,
             separator_before: false,
+            refresh_list: false,
+            toast_message: None,
             execute: Arc::new(execute),
         }
     }
@@ -130,6 +140,16 @@ impl SearchAction {
 
     pub fn with_separator(mut self) -> Self {
         self.separator_before = true;
+        self
+    }
+
+    pub fn with_refresh_list(mut self) -> Self {
+        self.refresh_list = true;
+        self
+    }
+
+    pub fn with_toast(mut self, msg: impl Into<String>) -> Self {
+        self.toast_message = Some(msg.into());
         self
     }
 }

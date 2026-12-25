@@ -2,23 +2,24 @@
 
 简体中文 | [English](README_EN.md)
 
-**WinSearchX** is a **pure-native Rust** Windows 11 desktop search replacement built with **Win32 + Direct2D + DirectWrite + DirectComposition** — **zero WebView2, zero .NET runtime, zero `explorer.exe` DLL injection**.
+**WinSearchX** is a **pure-native Rust** Windows 11 desktop search replacement built with **Win32 + Software Direct2D + `UpdateLayeredWindow` + Built-in NTFS MFT/USN** — **zero D3D11/GPU driver stack, zero WebView2, zero .NET runtime, zero `explorer.exe` DLL injection**.
 
 ## Why WinSearchX?
 
-In enterprise DLP / transparent-encryption environments, Windows 11's built-in search (`SearchHost.exe`) relies heavily on WebView2 / Edge components and can easily freeze or render blank. WinSearchX replaces it with a pure-native Rust binary that starts fast, uses minimal memory, and is immune to WebView2/script issues.
+In enterprise DLP / transparent-encryption environments, Windows 11's built-in search (`SearchHost.exe`) relies heavily on WebView2 / Edge components and can easily freeze or render blank. WinSearchX replaces it with a sub-megabyte pure-native Rust binary that drops heavy GPU driver stacks, keeps idle CPU at 0%, and is immune to WebView2/script issues.
 
-## Key Features (v0.5.0 Pure Native Rust)
+## Key Features (v0.6.0 Ultra-Light Rendering + Built-in NTFS Search)
 
-- **Ultra-lightweight**: Single standalone `WinSearchX.exe` with no external runtime and near-**0%** idle CPU when hidden.
+- **Zero D3D11 / Ultra-Low Memory**: Uses software `ID2D1DCRenderTarget` + 32bpp premultiplied `DIBSection` + `UpdateLayeredWindow` with lazy surface creation and automatic buffer release when hidden — completely avoids loading `d3d11.dll` / `dxgi.dll` / GPU driver compilers.
+- **Built-in Native NTFS MFT / USN Journal Engine**: Compact byte-arena + FRN parent-chain path reconstruction with real-time `FSCTL_READ_USN_JOURNAL` sync to replace Everything with zero external dependencies when elevated. Non-elevated mode gracefully falls back to Everything IPC → directory index, with a one-click standard UAC restart option in Settings.
 - **Win11 26H2 Dual-Mode Minimal UI** (default `Win11Adaptive`, switchable to `ClassicLaunchpad` in Settings):
   - **Compact Floating Popup (`Win+S` / `Alt+S` / Taskbar Search)**: `432×510` DIP rounded card with a bottom search box, recent apps with relative timestamps, and a quick mute toggle row.
   - **Spacious Start Menu Panel**: Top pill search bar with a clean "Recent" view; typing expands category tabs and the right rich-media preview pane.
-- **8 Light/Dark Glass Skins & Real Per-Pixel Transparency**: Acrylic, Mica, Liquid Glass, Aurora Glass, Frosted White, Light Mica, Pure Transparent, and Solid Dark, with a `15%–100%` opacity slider powered by DirectComposition.
-- **Zero-Injection System Integration**: Takes over `Win+S`, Start Menu search box, and taskbar search clicks via low-level hooks and `SetWinEventHook` + UIA without injecting into `explorer.exe`.
-- **Real-Time App Indexing & Tiered Ranking**: Scans Start Menu, Desktop executable `.lnk` shortcuts, and `shell:AppsFolder` UWP apps with `ReadDirectoryChangesW` auto-watch; Applications strictly outrank Files on the "All" tab while absolute local paths jump straight to Tier 0.
-- **Everything IPC + Fallback Index**: Connects to Everything via `WM_COPYDATA` IPC with a multi-directory fallback scanner.
-- **Pinyin Initials & Highlighting**, **Calculator & Color Preview**, and **Rich Image/Code Previews**.
+- **Inline Hover Actions & Custom Fluent Context Menu**: Hovering or selecting a row reveals inline `...` and `↗` buttons. The custom layered Fluent popup menu adapts to all 8 light/dark skins, overflows the compact popup cleanly, and provides Run as administrator, Pin to Start/Taskbar, Open file location, App settings, Uninstall, Remove from list (persisted with instant refresh), and Copy/Properties actions.
+- **Chinese IME Polish**: Accent-underlined inline composition and precise candidate positioning prevent double-commit glitches and legacy white composition boxes.
+- **8 Light/Dark Glass Skins & Real Per-Pixel Transparency** (`15%–100%` opacity slider).
+- **Zero-Injection System Integration** (`Win+S`, Start Menu search box, and taskbar search icon).
+- **Real-Time App Indexing, Tiered Ranking, Pinyin Initials, Calculator/Color & Rich Previews**.
 - **Backward-Compatible Config**: Reuses `%APPDATA%\WinSearchX\config.json` seamlessly.
 
 ## Build from Source

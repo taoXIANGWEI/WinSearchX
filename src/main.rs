@@ -33,11 +33,27 @@ fn main() {
     // 必须最先设置 PerMonitorV2 DPI 感知
     win32::enable_per_monitor_dpi_v2();
 
-    // 单实例控制
+    // 单实例控制（若带 --wait-restart 参数，等待旧进程释放互斥锁最多 3 秒）
+    let wait_restart = std::env::args().any(|a| a == "--wait-restart");
     let mutex_name = HSTRING::from(SINGLE_INSTANCE_MUTEX);
     let event_name = HSTRING::from(TOGGLE_EVENT_NAME);
-    let h_mutex = unsafe { CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr())) };
-    let already_exists = unsafe { GetLastError() == ERROR_ALREADY_EXISTS };
+    let mut h_mutex = unsafe { CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr())) };
+    let mut already_exists = unsafe { GetLastError() == ERROR_ALREADY_EXISTS };
+    if already_exists && wait_restart {
+        for _ in 0..30 {
+            if let Ok(m) = h_mutex {
+                unsafe {
+                    let _ = CloseHandle(m);
+                }
+            }
+            thread::sleep(std::time::Duration::from_millis(100));
+            h_mutex = unsafe { CreateMutexW(None, true, PCWSTR(mutex_name.as_ptr())) };
+            already_exists = unsafe { GetLastError() == ERROR_ALREADY_EXISTS };
+            if !already_exists {
+                break;
+            }
+        }
+    }
     if already_exists {
         unsafe {
             if let Ok(evt) = OpenEventW(EVENT_MODIFY_STATE, false, PCWSTR(event_name.as_ptr())) {

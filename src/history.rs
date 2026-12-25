@@ -1,4 +1,5 @@
 use crate::config::ConfigService;
+use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 0001-01-01 到 1970-01-01 的 .NET DateTime.Ticks 偏移量（100ns 为单位）。
@@ -43,7 +44,30 @@ impl HistoryService {
             let entry = cfg.launch_counts.entry(id.to_string()).or_insert(0);
             *entry += 1;
             cfg.last_launch_utc_ticks.insert(id.to_string(), now_ticks);
+            cfg.hidden_recent_ids.retain(|x| x != id);
         });
+    }
+
+    /// 从最近使用/常用列表中移除指定条目并记住隐藏状态（不影响主动搜索）。
+    pub fn remove_from_recent(&self, id: &str) {
+        if id.is_empty() {
+            return;
+        }
+        self.config.update(|cfg| {
+            cfg.launch_counts.remove(id);
+            cfg.last_launch_utc_ticks.remove(id);
+            if !cfg.hidden_recent_ids.iter().any(|x| x == id) {
+                cfg.hidden_recent_ids.push(id.to_string());
+            }
+        });
+    }
+
+    pub fn is_hidden_recent(&self, id: &str) -> bool {
+        self.config.get().hidden_recent_ids.iter().any(|x| x == id)
+    }
+
+    pub fn hidden_recent_set(&self) -> HashSet<String> {
+        self.config.get().hidden_recent_ids.into_iter().collect()
     }
 
     pub fn get_launch_boost(&self, id: &str) -> i32 {

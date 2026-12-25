@@ -1,8 +1,8 @@
 #ifndef AppVersion
-  #define AppVersion "0.5.0"
+  #define AppVersion "0.6.0"
 #endif
 #ifndef AppTag
-  #define AppTag "v0.5.0"
+  #define AppTag "v0.6.0"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\dist\portable"

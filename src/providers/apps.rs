@@ -298,9 +298,11 @@ impl AppSearchProvider {
         if !self.indexed.load(Ordering::SeqCst) {
             self.refresh_index();
         }
+        let hidden = self.history.hidden_recent_set();
         let guard = self.entries.read().unwrap();
         let mut ranked: Vec<(&AppEntry, i32)> = guard
             .iter()
+            .filter(|e| !hidden.contains(&e.id))
             .map(|e| (e, self.history.get_launch_boost(&e.id)))
             .collect();
         ranked.sort_by(|a, b| {
@@ -320,10 +322,12 @@ impl AppSearchProvider {
         if !self.indexed.load(Ordering::SeqCst) {
             self.refresh_index();
         }
+        let hidden = self.history.hidden_recent_set();
         let now_ticks = current_utc_dotnet_ticks();
         let guard = self.entries.read().unwrap();
         let mut ranked: Vec<(&AppEntry, i64, i32)> = guard
             .iter()
+            .filter(|e| !hidden.contains(&e.id))
             .map(|e| {
                 let last = self.history.get_last_launch_ticks(&e.id).unwrap_or(0);
                 let boost = self.history.get_launch_boost(&e.id);
@@ -357,20 +361,48 @@ impl AppSearchProvider {
         let is_uwp = e.is_uwp;
         let hist_admin = self.history.clone();
 
-        if !e.is_uwp {
-            actions.push(SearchAction::new(
-                "以管理员身份运行",
-                "\u{E7EF}",
-                "Ctrl+Enter",
-                true,
-                move || {
-                    hist_admin.record_launch(&id_admin);
-                    win32::shell_open(&target_admin, None, true);
-                    true
-                },
-            ));
-        }
+        // 1. 以管理员身份运行（桌面与 UWP/Desktop Bridge 均提供）
+        actions.push(SearchAction::new(
+            "以管理员身份运行",
+            "\u{E7EF}",
+            "Ctrl+Enter",
+            true,
+            move || {
+                hist_admin.record_launch(&id_admin);
+                win32::shell_open(&target_admin, None, true);
+                true
+            },
+        ));
 
+        // 2. 固定到“开始”屏幕
+        let pin_start_target = e.launch_target.clone();
+        let pin_start_local = e.has_local_file.then(|| e.display_path.clone()).flatten();
+        actions.push(SearchAction::new(
+            "固定到“开始”屏幕",
+            "\u{E718}",
+            "",
+            false,
+            move || {
+                win32::pin_to_start_or_locate(&pin_start_target, pin_start_local.as_deref());
+                true
+            },
+        ));
+
+        // 3. 固定到任务栏
+        let pin_tb_target = e.launch_target.clone();
+        let pin_tb_local = e.has_local_file.then(|| e.display_path.clone()).flatten();
+        actions.push(SearchAction::new(
+            "固定到任务栏",
+            "\u{E718}",
+            "",
+            false,
+            move || {
+                win32::pin_to_taskbar_or_locate(&pin_tb_target, pin_tb_local.as_deref());
+                true
+            },
+        ));
+
+        // 4. 打开文件所在位置（桌面应用）
         if e.has_local_file {
             if let Some(ref p) = e.display_path {
                 let p_open = p.clone();
@@ -388,23 +420,49 @@ impl AppSearchProvider {
                         true
                     },
                 ));
+            }
+        }
 
+        // 5. 应用设置
+        actions.push(SearchAction::new(
+            "应用设置",
+            "\u{E713}",
+            "",
+            false,
+            || {
+                win32::open_installed_apps_settings();
+                true
+            },
+        ));
+
+        // 6. 卸载
+        actions.push(
+            SearchAction::new("卸载", "\u{E74D}", "", false, || {
+                win32::open_installed_apps_settings();
+                true
+            })
+            .with_danger(true),
+        );
+
+        // 7. 从列表中移除（不关闭窗口，立即刷新）
+        let id_remove = e.id.clone();
+        let hist_remove = self.history.clone();
+        actions.push(
+            SearchAction::new("从列表中移除", "\u{E711}", "", false, move || {
+                hist_remove.remove_from_recent(&id_remove);
+                false
+            })
+            .with_refresh_list()
+            .with_toast("已从列表中移除"),
+        );
+
+        // 8. 分隔组：复制路径 / 复制应用名称 / 属性
+        if e.has_local_file {
+            if let Some(ref p) = e.display_path {
                 let p_copy = p.clone();
-                actions.push(SearchAction::new(
-                    "复制路径",
-                    "\u{E8C8}",
-                    "",
-                    false,
-                    move || {
-                        win32::copy_text_to_clipboard(&p_copy);
-                        true
-                    },
-                ));
-
-                let p_prop = p.clone();
                 actions.push(
-                    SearchAction::new("属性", "\u{E946}", "", false, move || {
-                        win32::open_properties(&p_prop);
+                    SearchAction::new("复制路径", "\u{E8C8}", "", false, move || {
+                        win32::copy_text_to_clipboard(&p_copy);
                         true
                     })
                     .with_separator(),
@@ -413,7 +471,7 @@ impl AppSearchProvider {
         }
 
         let name_copy = e.name.clone();
-        actions.push(SearchAction::new(
+        let name_action = SearchAction::new(
             "复制应用名称",
             "\u{E8C8}",
             "",
@@ -422,7 +480,22 @@ impl AppSearchProvider {
                 win32::copy_text_to_clipboard(&name_copy);
                 true
             },
-        ));
+        );
+        actions.push(if e.has_local_file && e.display_path.is_some() {
+            name_action
+        } else {
+            name_action.with_separator()
+        });
+
+        if e.has_local_file {
+            if let Some(ref p) = e.display_path {
+                let p_prop = p.clone();
+                actions.push(SearchAction::new("属性", "\u{E946}", "", false, move || {
+                    win32::open_properties(&p_prop);
+                    true
+                }));
+            }
+        }
 
         let id_pri = e.id.clone();
         let target_pri = e.launch_target.clone();

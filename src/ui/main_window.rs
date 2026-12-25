@@ -11,6 +11,9 @@ use crate::tray::{
     TrayIcon, CMD_TRAY_CONFIG_DIR, CMD_TRAY_EXIT, CMD_TRAY_OPEN, CMD_TRAY_REFRESH,
     CMD_TRAY_SETTINGS, CMD_TRAY_TOGGLE_START, CMD_TRAY_TOGGLE_TASKBAR, WM_TRAY_CALLBACK,
 };
+use crate::ui::context_menu::{
+    ContextMenuItem, ContextMenuWindow, WM_CTX_MENU_CLOSED, WM_CTX_MENU_SELECT,
+};
 use crate::ui::d2d::{D2dSurface, HAlign, RectF, TextWeight, VAlign};
 use crate::ui::settings_window::{SettingsCallbacks, SettingsWindow, WM_SETTINGS_CLOSED};
 use crate::ui::text_input::TextInputState;
@@ -22,7 +25,7 @@ use std::time::{Duration, Instant};
 use windows::core::{HSTRING, PCWSTR};
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::ValidateRect;
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ValidateRect};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, RegisterHotKey, UnregisterHotKey, HOT_KEY_MODIFIERS, VK_APPS, VK_BACK,
@@ -30,15 +33,14 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_RETURN, VK_RIGHT, VK_SHIFT, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    GetWindowLongPtrW, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
-    SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenuEx, CREATESTRUCTW,
-    CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, MF_SEPARATOR, MF_STRING,
-    SW_HIDE, SW_SHOW, SWP_NOACTIVATE, TPM_LEFTALIGN, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_HOTKEY,
-    WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetForegroundWindow, GetWindowLongPtrW,
+    KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW,
+    GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, SW_HIDE, SW_SHOW, SWP_NOACTIVATE, WM_ACTIVATE, WM_APP,
+    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_HOTKEY, WM_IME_CHAR, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCREATE, WM_PAINT, WM_RBUTTONDOWN, WM_SIZE, WM_SYSKEYDOWN,
-    WM_TIMER, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 const HOTKEY_ID: i32 = 0x5758;
@@ -65,6 +67,8 @@ enum HitTag {
     OpenSettings,
     Tab(SearchCategory),
     ListRow(usize),
+    RowMoreMenu(usize, RectF),
+    RowOpen(usize),
     LaunchpadApp(usize),
     LaunchpadTool(usize),
     RecentChip(String),
@@ -103,6 +107,10 @@ pub struct MainWindow {
     tray: Option<TrayIcon>,
     surface: Option<D2dSurface>,
     settings_hwnd: HWND,
+    menu_hwnd: HWND,
+    menu_open_row: Option<usize>,
+    last_menu_closed_at: Instant,
+    last_menu_closed_row: Option<usize>,
     hotkey_registered: bool,
 
     // 状态
@@ -192,6 +200,10 @@ impl MainWindow {
                 tray: None,
                 surface: None,
                 settings_hwnd: HWND::default(),
+                menu_hwnd: HWND::default(),
+                menu_open_row: None,
+                last_menu_closed_at: Instant::now() - Duration::from_secs(5),
+                last_menu_closed_row: None,
                 hotkey_registered: false,
                 visible: false,
                 hiding: false,
@@ -240,7 +252,7 @@ impl MainWindow {
 
             let title = HSTRING::from("WinSearchX");
             let Ok(hwnd) = CreateWindowExW(
-                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
                 PCWSTR(class_name.as_ptr()),
                 PCWSTR(title.as_ptr()),
                 WS_POPUP,
@@ -259,8 +271,8 @@ impl MainWindow {
 
             let this = &mut *raw;
             this.hwnd = hwnd;
-            let dpi = win32::get_window_dpi_scale(hwnd);
-            this.surface = D2dSurface::new(hwnd, 540, 638, dpi).ok();
+            // 延迟创建软件 Direct2D 表面，启动驻留后台时零渲染缓冲占用
+            this.surface = None;
             this.tray = Some(TrayIcon::add(hwnd));
 
             hooks::set_target_hwnd(hwnd);
@@ -360,17 +372,30 @@ impl MainWindow {
         self.last_shown_at = Instant::now();
         self.caret_visible = true;
         self.start_show_animation();
+        // 先绘后显：确保 WS_EX_LAYERED 在 ShowWindow 前已写入完整首帧像素
+        self.render();
 
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
             let _ = SetTimer(self.hwnd, TIMER_CARET, 530, None);
         }
         win32::force_foreground_window(self.hwnd);
-        self.render();
         self.engine.refresh_apps_if_stale(Duration::from_secs(45));
     }
 
+    fn close_context_menu(&mut self) {
+        if !self.menu_hwnd.0.is_null() {
+            let mh = self.menu_hwnd;
+            self.menu_hwnd = HWND::default();
+            self.menu_open_row = None;
+            unsafe {
+                let _ = DestroyWindow(mh);
+            }
+        }
+    }
+
     fn hide_window(&mut self, immediate: bool) {
+        self.close_context_menu();
         if !self.visible {
             return;
         }
@@ -384,8 +409,8 @@ impl MainWindow {
                 let _ = KillTimer(self.hwnd, TIMER_HIDE_FINISH);
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
             }
-            if let Some(ref s) = self.surface {
-                s.trim();
+            if let Some(ref mut s) = self.surface {
+                s.release_buffers();
             }
             self.visible = false;
             self.hiding = false;
@@ -484,6 +509,8 @@ impl MainWindow {
         }
         if let Some(ref mut s) = self.surface {
             let _ = s.resize(w_px.max(1) as u32, h_px.max(1) as u32, dpi);
+        } else {
+            self.surface = D2dSurface::new(self.hwnd, w_px.max(1) as u32, h_px.max(1) as u32, dpi).ok();
         }
     }
 
@@ -525,6 +552,12 @@ impl MainWindow {
     }
 
     fn spawn_search_worker(&mut self) {
+        // 若刚从紧凑首页切换到搜索态且残留含“快捷操作”的首页推荐项，立即清空避免闪现错位列表
+        if !self.input.text.trim().is_empty() && self.results.iter().any(|r| r.is_quick_action) {
+            self.results.clear();
+            self.selected_idx = -1;
+            self.render();
+        }
         self.search_seq += 1;
         let seq = self.search_seq;
         let query = self.input.text.clone();
@@ -646,8 +679,28 @@ impl MainWindow {
             on_applied: Arc::new(move || unsafe {
                 let _ = PostMessageW(HWND(hwnd_raw as *mut _), WM_WSX_SETTINGS_APPLIED, WPARAM(0), LPARAM(0));
             }),
-            on_refresh_apps: Arc::new(move || {
-                engine.refresh_apps_now();
+            on_refresh_apps: {
+                let eng = engine.clone();
+                Arc::new(move || {
+                    eng.refresh_apps_now();
+                })
+            },
+            on_rebuild_ntfs: {
+                let eng = engine.clone();
+                Arc::new(move || eng.rebuild_ntfs())
+            },
+            ntfs_status: {
+                let eng = engine.clone();
+                Arc::new(move || eng.ntfs_status())
+            },
+            on_restart_elevated: Arc::new(move || {
+                if let Ok(exe) = std::env::current_exe() {
+                    if win32::shell_open(&exe.to_string_lossy(), Some("--wait-restart"), true) {
+                        unsafe {
+                            let _ = PostMessageW(HWND(hwnd_raw as *mut _), hooks::WM_WSX_EXIT_APP, WPARAM(0), LPARAM(0));
+                        }
+                    }
+                }
             }),
             on_live_preview_skin: Arc::new(move |skin, op| {
                 *pending_skin.lock().unwrap() = Some((skin, op));
@@ -1025,6 +1078,19 @@ impl MainWindow {
         let caret_top = text_r.y + (text_r.h - 20.0) / 2.0;
         self.caret_dip_xy = (caret_x, caret_top + 20.0);
 
+        // 若正在输入中文拼音组合串，在组合文字下方绘制柔和主题色下划线
+        if !self.input.ime_comp.is_empty() {
+            let before_chars: String = self.input.text.chars().take(self.input.caret).collect();
+            let comp_x0 = (text_r.x + surf.measure_text_width(&before_chars, font_size, TextWeight::Normal))
+                .min(text_r.right() - 2.0);
+            let comp_w = (caret_x - comp_x0).max(2.0);
+            surf.fill_rounded_rect(
+                RectF::new(comp_x0, caret_top + 21.0, comp_w, 1.5),
+                0.75,
+                pal.accent,
+            );
+        }
+
         if self.caret_visible {
             surf.fill_rounded_rect(RectF::new(caret_x, caret_top, 1.5, 20.0), 0.75, pal.accent);
         }
@@ -1109,6 +1175,67 @@ impl MainWindow {
         surf.draw_text(&summary, RectF::new(rect.right() - 200.0, rect.y, 200.0, rect.h), 11.5, TextWeight::Normal, pal.muted_text, HAlign::Right, VAlign::Center, false);
     }
 
+    /// 在悬浮/选中行右侧绘制 `...`（更多操作）与 `↗`（直接打开）行内快捷按钮，返回按钮组预留宽度。
+    fn draw_row_inline_actions(
+        &mut self,
+        surf: &mut D2dSurface,
+        rr: RectF,
+        row_idx: usize,
+        has_more: bool,
+        pal: &ThemePalette,
+    ) -> f32 {
+        let btn_s = 28.0;
+        let gap = 4.0;
+        let right_pad = 8.0;
+        let by = rr.y + (rr.h - btn_s) / 2.0;
+
+        let open_r = RectF::new(rr.right() - right_pad - btn_s, by, btn_s, btn_s);
+        let open_hover = open_r.contains(self.hover_pos.0, self.hover_pos.1);
+
+        let reserved = if has_more {
+            let more_r = RectF::new(open_r.x - gap - btn_s, by, btn_s, btn_s);
+            let more_active =
+                more_r.contains(self.hover_pos.0, self.hover_pos.1) || self.menu_open_row == Some(row_idx);
+            if more_active {
+                surf.fill_rounded_rect(more_r, 6.0, pal.subtle_hover);
+                surf.stroke_rounded_rect(more_r, 6.0, 1.0, pal.subtle_border);
+            } else {
+                surf.fill_rounded_rect(more_r, 6.0, pal.subtle_fill);
+            }
+            surf.draw_glyph(
+                "\u{E712}",
+                more_r,
+                13.5,
+                if more_active { pal.primary_text } else { pal.secondary_text },
+            );
+            self.hits.push(HitZone {
+                rect: more_r,
+                tag: HitTag::RowMoreMenu(row_idx, more_r),
+            });
+            btn_s * 2.0 + gap + right_pad + 6.0
+        } else {
+            btn_s + right_pad + 6.0
+        };
+
+        if open_hover {
+            surf.fill_rounded_rect(open_r, 6.0, pal.subtle_hover);
+            surf.stroke_rounded_rect(open_r, 6.0, 1.0, pal.subtle_border);
+        } else {
+            surf.fill_rounded_rect(open_r, 6.0, pal.subtle_fill);
+        }
+        surf.draw_glyph(
+            "\u{E8A7}",
+            open_r,
+            12.8,
+            if open_hover { pal.primary_text } else { pal.secondary_text },
+        );
+        self.hits.push(HitZone {
+            rect: open_r,
+            tag: HitTag::RowOpen(row_idx),
+        });
+        reserved
+    }
+
     /// 图一推荐列表（28×28 图标 + 标题 + “8 分钟前 · 应用” / ⚡ 操作）。
     fn draw_compact_feed(&mut self, surf: &mut D2dSurface, area: RectF, pal: &ThemePalette) {
         let row_h = 54.0;
@@ -1124,9 +1251,11 @@ impl MainWindow {
             if rr.bottom() < area.y || rr.y > area.bottom() {
                 continue;
             }
+            let menu_open = self.menu_open_row == Some(i);
             let selected = self.selected_idx == i as i32;
             let hover = self.hover_row == Some(i) || rr.contains(self.hover_pos.0, self.hover_pos.1);
-            if selected {
+            let show_actions = hover || selected || menu_open;
+            if selected || menu_open {
                 surf.fill_rounded_rect(rr, 9.0, pal.selected_bg);
                 surf.stroke_rounded_rect(rr, 9.0, 1.0, pal.selected_border);
             } else if hover {
@@ -1134,33 +1263,51 @@ impl MainWindow {
                 surf.stroke_rounded_rect(rr, 9.0, 1.0, pal.hover_border);
             }
 
-            let item = &self.results[i];
+            let (has_more, icon_drawn, glyph, title, is_quick, sub) = {
+                let item = &self.results[i];
+                let drawn = item
+                    .icon_key
+                    .as_deref()
+                    .and_then(|k| self.icons.get_cached(k).map(|bmp| (k.to_string(), bmp)));
+                (
+                    !item.secondary_actions.is_empty(),
+                    drawn,
+                    item.glyph,
+                    item.title.clone(),
+                    item.is_quick_action,
+                    item.compact_subtitle(),
+                )
+            };
+
             let icon_box = RectF::new(rr.x + 10.0, rr.y + (rr.h - 28.0) / 2.0, 28.0, 28.0);
-            let drawn = item
-                .icon_key
-                .as_deref()
-                .and_then(|k| self.icons.get_cached(k).map(|bmp| (k, bmp)));
-            if let Some((k, bmp)) = drawn {
-                surf.draw_bgra_cached(k, &bmp, icon_box);
+            if let Some((k, bmp)) = icon_drawn {
+                surf.draw_bgra_cached(&k, &bmp, icon_box);
             } else {
-                surf.draw_glyph(item.glyph, icon_box, 19.0, pal.primary_text);
+                surf.draw_glyph(glyph, icon_box, 19.0, pal.primary_text);
             }
 
+            let reserved_r = if show_actions {
+                if has_more { 74.0 } else { 42.0 }
+            } else {
+                10.0
+            };
             let tx = icon_box.right() + 12.0;
-            let tw = rr.right() - tx - 10.0;
-            surf.draw_text(&item.title, RectF::new(tx, rr.y + 7.0, tw, 20.0), 13.5, TextWeight::Normal, pal.primary_text, HAlign::Left, VAlign::Center, false);
+            let tw = (rr.right() - tx - reserved_r).max(40.0);
+            surf.draw_text(&title, RectF::new(tx, rr.y + 7.0, tw, 20.0), 13.5, TextWeight::Normal, pal.primary_text, HAlign::Left, VAlign::Center, false);
 
             let mut sx = tx;
-            if item.is_quick_action {
+            if is_quick {
                 let chip = RectF::new(sx, rr.y + 29.0, 16.0, 14.0);
                 surf.fill_rounded_rect(chip, 4.0, Rgba::from_hex("#38FFFFFF"));
                 surf.draw_glyph("\u{E945}", chip, 9.5, Rgba::from_hex("#FFF5C451"));
                 sx += 21.0;
             }
-            let sub = item.compact_subtitle();
-            surf.draw_text(&sub, RectF::new(sx, rr.y + 27.0, rr.right() - sx - 10.0, 17.0), 11.5, TextWeight::Normal, pal.secondary_text, HAlign::Left, VAlign::Center, false);
+            surf.draw_text(&sub, RectF::new(sx, rr.y + 27.0, (rr.right() - sx - reserved_r).max(30.0), 17.0), 11.5, TextWeight::Normal, pal.secondary_text, HAlign::Left, VAlign::Center, false);
 
             self.hits.push(HitZone { rect: rr, tag: HitTag::ListRow(i) });
+            if show_actions {
+                self.draw_row_inline_actions(surf, rr, i, has_more, pal);
+            }
         }
         surf.pop_clip();
     }
@@ -1180,9 +1327,11 @@ impl MainWindow {
             if rr.bottom() < area.y || rr.y > area.bottom() {
                 continue;
             }
+            let menu_open = self.menu_open_row == Some(i);
             let selected = self.selected_idx == i as i32;
             let hover = self.hover_row == Some(i) || rr.contains(self.hover_pos.0, self.hover_pos.1);
-            if selected {
+            let show_actions = hover || selected || menu_open;
+            if selected || menu_open {
                 surf.fill_rounded_rect(rr, 9.0, pal.selected_bg);
                 surf.stroke_rounded_rect(rr, 9.0, 1.0, pal.selected_border);
             } else if hover {
@@ -1190,27 +1339,47 @@ impl MainWindow {
                 surf.stroke_rounded_rect(rr, 9.0, 1.0, pal.hover_border);
             }
 
-            let item = &self.results[i];
+            let (has_more, icon_drawn, glyph, title, cat_label, rel_time) = {
+                let item = &self.results[i];
+                let drawn = item
+                    .icon_key
+                    .as_deref()
+                    .and_then(|k| self.icons.get_cached(k).map(|bmp| (k.to_string(), bmp)));
+                (
+                    !item.secondary_actions.is_empty(),
+                    drawn,
+                    item.glyph,
+                    item.title.clone(),
+                    item.category.label(),
+                    item.relative_time_text.clone(),
+                )
+            };
+
             let tile = RectF::new(rr.x + 10.0, rr.y + (rr.h - 36.0) / 2.0, 36.0, 36.0);
             surf.fill_rounded_rect(tile, 9.0, pal.item_tile_bg);
             let icon_r = RectF::new(tile.x + 6.0, tile.y + 6.0, 24.0, 24.0);
-            let drawn = item
-                .icon_key
-                .as_deref()
-                .and_then(|k| self.icons.get_cached(k).map(|bmp| (k, bmp)));
-            if let Some((k, bmp)) = drawn {
-                surf.draw_bgra_cached(k, &bmp, icon_r);
+            if let Some((k, bmp)) = icon_drawn {
+                surf.draw_bgra_cached(&k, &bmp, icon_r);
             } else {
-                surf.draw_glyph(item.glyph, icon_r, 17.5, pal.accent);
+                surf.draw_glyph(glyph, icon_r, 17.5, pal.accent);
             }
 
             let tx = tile.right() + 12.0;
-            let right_w = 88.0;
-            surf.draw_text(&item.title, RectF::new(tx, rr.y + 8.0, rr.right() - tx - right_w, 20.0), 13.5, TextWeight::Medium, pal.primary_text, HAlign::Left, VAlign::Center, false);
-            surf.draw_text(item.category.label(), RectF::new(tx, rr.y + 28.0, rr.right() - tx - right_w, 16.0), 11.5, TextWeight::Normal, pal.secondary_text, HAlign::Left, VAlign::Center, false);
-            surf.draw_text(&item.relative_time_text, RectF::new(rr.right() - right_w, rr.y, right_w - 12.0, rr.h), 11.5, TextWeight::Normal, pal.muted_text, HAlign::Right, VAlign::Center, false);
+            let right_w = if show_actions {
+                if has_more { 78.0 } else { 46.0 }
+            } else {
+                88.0
+            };
+            surf.draw_text(&title, RectF::new(tx, rr.y + 8.0, (rr.right() - tx - right_w).max(40.0), 20.0), 13.5, TextWeight::Medium, pal.primary_text, HAlign::Left, VAlign::Center, false);
+            surf.draw_text(cat_label, RectF::new(tx, rr.y + 28.0, (rr.right() - tx - right_w).max(40.0), 16.0), 11.5, TextWeight::Normal, pal.secondary_text, HAlign::Left, VAlign::Center, false);
+            if !show_actions {
+                surf.draw_text(&rel_time, RectF::new(rr.right() - right_w, rr.y, right_w - 12.0, rr.h), 11.5, TextWeight::Normal, pal.muted_text, HAlign::Right, VAlign::Center, false);
+            }
 
             self.hits.push(HitZone { rect: rr, tag: HitTag::ListRow(i) });
+            if show_actions {
+                self.draw_row_inline_actions(surf, rr, i, has_more, pal);
+            }
         }
         surf.pop_clip();
     }
@@ -1249,9 +1418,11 @@ impl MainWindow {
             if rr.bottom() < area.y || rr.y > area.bottom() {
                 continue;
             }
+            let menu_open = self.menu_open_row == Some(i);
             let selected = self.selected_idx == i as i32;
             let hover = self.hover_row == Some(i) || rr.contains(self.hover_pos.0, self.hover_pos.1);
-            if selected {
+            let show_actions = hover || selected || menu_open;
+            if selected || menu_open {
                 surf.fill_rounded_rect(rr, 8.0, pal.selected_bg);
                 surf.stroke_rounded_rect(rr, 8.0, 1.0, pal.selected_border);
                 surf.fill_rounded_rect(RectF::new(rr.x + 3.0, rr.y + 12.0, 3.0, rr.h - 24.0), 1.5, pal.accent);
@@ -1260,44 +1431,64 @@ impl MainWindow {
                 surf.stroke_rounded_rect(rr, 8.0, 1.0, pal.hover_border);
             }
 
-            let item = &self.results[i];
+            let (has_more, icon_drawn, glyph, title, hl_q, sub_text, cat_label) = {
+                let item = &self.results[i];
+                let drawn = item
+                    .icon_key
+                    .as_deref()
+                    .and_then(|k| self.icons.get_cached(k).map(|bmp| (k.to_string(), bmp)));
+                let sub = if item.category == SearchCategory::App {
+                    "应用程序".to_string()
+                } else if !item.subtitle.is_empty() {
+                    item.subtitle.clone()
+                } else {
+                    item.category.label().to_string()
+                };
+                (
+                    !item.secondary_actions.is_empty(),
+                    drawn,
+                    item.glyph,
+                    item.title.clone(),
+                    item.highlight_query.clone(),
+                    sub,
+                    item.category.label(),
+                )
+            };
+
             let tile = RectF::new(rr.x + 11.0, rr.y + (rr.h - 32.0) / 2.0, 32.0, 32.0);
             surf.fill_rounded_rect(tile, 8.0, pal.item_tile_bg);
             let icon_r = RectF::new(tile.x + 5.0, tile.y + 5.0, 22.0, 22.0);
-            let drawn = item
-                .icon_key
-                .as_deref()
-                .and_then(|k| self.icons.get_cached(k).map(|bmp| (k, bmp)));
-            if let Some((k, bmp)) = drawn {
-                surf.draw_bgra_cached(k, &bmp, icon_r);
+            if let Some((k, bmp)) = icon_drawn {
+                surf.draw_bgra_cached(&k, &bmp, icon_r);
             } else {
-                surf.draw_glyph(item.glyph, icon_r, 15.5, pal.accent);
+                surf.draw_glyph(glyph, icon_r, 15.5, pal.accent);
             }
 
             let tx = tile.right() + 10.0;
             let badge_w = if compact { 44.0 } else { 42.0 };
-            let title_r = RectF::new(tx, rr.y + 6.0, (rr.right() - tx - badge_w - 8.0).max(40.0), 20.0);
-            let ranges = item
-                .highlight_query
-                .as_deref()
-                .map(|q| pinyin::find_highlight_utf16_ranges(&item.title, q))
-                .unwrap_or_default();
-            surf.draw_text_highlighted(&item.title, title_r, 13.0, TextWeight::Medium, pal.primary_text, pal.highlight_fg, &ranges);
-
-            let sub_text = if item.category == SearchCategory::App {
-                "应用程序"
-            } else if !item.subtitle.is_empty() {
-                item.subtitle.as_str()
+            let right_reserve = if show_actions {
+                if has_more { 74.0 } else { 42.0 }
             } else {
-                item.category.label()
+                badge_w + 8.0
             };
-            surf.draw_text(sub_text, RectF::new(tx, rr.y + 25.0, title_r.w, 16.0), 11.0, TextWeight::Normal, pal.secondary_text, HAlign::Left, VAlign::Center, false);
+            let title_r = RectF::new(tx, rr.y + 6.0, (rr.right() - tx - right_reserve).max(40.0), 20.0);
+            let ranges = hl_q
+                .as_deref()
+                .map(|q| pinyin::find_highlight_utf16_ranges(&title, q))
+                .unwrap_or_default();
+            surf.draw_text_highlighted(&title, title_r, 13.0, TextWeight::Medium, pal.primary_text, pal.highlight_fg, &ranges);
+            surf.draw_text(&sub_text, RectF::new(tx, rr.y + 25.0, title_r.w, 16.0), 11.0, TextWeight::Normal, pal.secondary_text, HAlign::Left, VAlign::Center, false);
 
-            let br = RectF::new(rr.right() - badge_w - 6.0, rr.y + (rr.h - 20.0) / 2.0, badge_w, 20.0);
-            surf.fill_rounded_rect(br, 5.0, pal.subtle_fill);
-            surf.draw_text(item.category.label(), br, 10.2, TextWeight::Normal, pal.muted_text, HAlign::Center, VAlign::Center, false);
+            if !show_actions {
+                let br = RectF::new(rr.right() - badge_w - 6.0, rr.y + (rr.h - 20.0) / 2.0, badge_w, 20.0);
+                surf.fill_rounded_rect(br, 5.0, pal.subtle_fill);
+                surf.draw_text(cat_label, br, 10.2, TextWeight::Normal, pal.muted_text, HAlign::Center, VAlign::Center, false);
+            }
 
             self.hits.push(HitZone { rect: rr, tag: HitTag::ListRow(i) });
+            if show_actions {
+                self.draw_row_inline_actions(surf, rr, i, has_more, pal);
+            }
         }
         surf.pop_clip();
 
@@ -1519,49 +1710,65 @@ impl MainWindow {
         }
     }
 
-    fn show_row_context_menu(&mut self, idx: usize) {
+    fn show_row_context_menu(
+        &mut self,
+        idx: usize,
+        anchor_btn_dip: Option<RectF>,
+        include_open: bool,
+    ) {
+        self.close_context_menu();
         let Some(item) = self.results.get(idx).cloned() else {
             return;
         };
-        unsafe {
-            let Ok(hmenu) = CreatePopupMenu() else {
-                return;
-            };
-            let _ = AppendMenuW(hmenu, MF_STRING, 1, PCWSTR(HSTRING::from("打开").as_ptr()));
-            for (ai, act) in item.secondary_actions.iter().enumerate() {
-                if act.separator_before {
-                    let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, PCWSTR::null());
-                }
-                let text = if act.shortcut_hint.is_empty() {
-                    act.title.clone()
-                } else {
-                    format!("{}\t{}", act.title, act.shortcut_hint)
-                };
-                let _ = AppendMenuW(hmenu, MF_STRING, ai + 2, PCWSTR(HSTRING::from(text).as_ptr()));
+
+        let mut menu_items = Vec::new();
+        if include_open {
+            menu_items.push(ContextMenuItem {
+                cmd_id: 1,
+                title: "打开".to_string(),
+                glyph: "\u{E8A7}",
+                shortcut_hint: "Enter".to_string(),
+                is_danger: false,
+                separator_before: false,
+            });
+        }
+        for (ai, act) in item.secondary_actions.iter().enumerate() {
+            menu_items.push(ContextMenuItem {
+                cmd_id: ai + 2,
+                title: act.title.clone(),
+                glyph: act.glyph,
+                shortcut_hint: act.shortcut_hint.clone(),
+                is_danger: act.is_danger,
+                separator_before: act.separator_before && !menu_items.is_empty(),
+            });
+        }
+        if menu_items.is_empty() {
+            return;
+        }
+
+        let dpi = self.surface.as_ref().map(|s| s.dpi_scale()).unwrap_or(1.0);
+        let mut anchor_px = POINT::default();
+        if let Some(btn_r) = anchor_btn_dip {
+            anchor_px.x = (btn_r.x * dpi).round() as i32;
+            anchor_px.y = ((btn_r.bottom() + 4.0) * dpi).round() as i32;
+            unsafe {
+                let _ = ClientToScreen(self.hwnd, &mut anchor_px);
             }
-            let mut pt = POINT::default();
-            let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
-            let cmd = TrackPopupMenuEx(
-                hmenu,
-                (TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD).0,
-                pt.x,
-                pt.y,
-                self.hwnd,
-                None,
-            );
-            let _ = DestroyMenu(hmenu);
-            if cmd.0 == 1 {
-                if (item.primary_action)() {
-                    self.hide_window(false);
-                }
-            } else if cmd.0 >= 2 {
-                let ai = (cmd.0 - 2) as usize;
-                if let Some(act) = item.secondary_actions.get(ai) {
-                    if (act.execute)() {
-                        self.hide_window(false);
-                    }
-                }
+        } else {
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut anchor_px);
             }
+        }
+
+        let pal = get_skin(&self.skin_id).build_palette(Some(self.opacity));
+        // 先标记 menu_open_row，再创建菜单，双保险防止重入失焦误关主窗口
+        self.menu_open_row = Some(idx);
+        if let Some(mh) = ContextMenuWindow::open(self.hwnd, idx, anchor_px, pal, menu_items) {
+            self.menu_hwnd = mh;
+            self.selected_idx = idx as i32;
+            self.render();
+        } else {
+            self.menu_open_row = None;
         }
     }
 
@@ -1614,6 +1821,23 @@ impl MainWindow {
                 self.selected_idx = i as i32;
                 self.trigger_rich_preview();
                 self.execute_row(i, false);
+            }
+            HitTag::RowOpen(i) => {
+                self.selected_idx = i as i32;
+                self.execute_row(i, false);
+            }
+            HitTag::RowMoreMenu(i, btn_r) => {
+                // 若菜单正打开在这一行，或刚刚失焦关闭的就是这一行，则视为“再次点击收起”
+                if self.menu_open_row == Some(i)
+                    || (self.last_menu_closed_row == Some(i)
+                        && self.last_menu_closed_at.elapsed() < Duration::from_millis(240))
+                {
+                    self.close_context_menu();
+                    self.last_menu_closed_row = None;
+                    self.render();
+                    return;
+                }
+                self.show_row_context_menu(i, Some(btn_r), false);
             }
             HitTag::LaunchpadApp(i) => {
                 if let Some(app) = self.launchpad_apps.get(i).cloned() {
@@ -1769,6 +1993,58 @@ unsafe extern "system" fn main_wndproc(
             state.settings_hwnd = HWND::default();
             LRESULT(0)
         }
+        WM_CTX_MENU_SELECT => {
+            let cmd_id = wparam.0;
+            let row_idx = lparam.0 as usize;
+            state.menu_hwnd = HWND::default();
+            state.menu_open_row = None;
+            state.last_menu_closed_row = None;
+            if let Some(item) = state.results.get(row_idx).cloned() {
+                if cmd_id == 1 {
+                    if (item.primary_action)() {
+                        state.hide_window(false);
+                    }
+                } else if cmd_id >= 2 {
+                    let ai = cmd_id - 2;
+                    if let Some(act) = item.secondary_actions.get(ai) {
+                        if (act.execute)() {
+                            state.hide_window(false);
+                        } else {
+                            if act.refresh_list {
+                                state.reload_data_sync_home();
+                            }
+                            if let Some(ref msg) = act.toast_message {
+                                state.show_toast(msg.clone());
+                            }
+                            win32::force_foreground_window(hwnd);
+                            state.render();
+                        }
+                    }
+                }
+            }
+            LRESULT(0)
+        }
+        WM_CTX_MENU_CLOSED => {
+            let return_to_owner = wparam.0 != 0;
+            let row_idx = lparam.0 as usize;
+            state.menu_hwnd = HWND::default();
+            state.menu_open_row = None;
+            state.last_menu_closed_at = Instant::now();
+            state.last_menu_closed_row = Some(row_idx);
+            if return_to_owner {
+                if state.visible {
+                    state.render();
+                }
+            } else if state.visible && !state.live_preview_mode && !state.hiding {
+                let fg = GetForegroundWindow();
+                if fg != hwnd {
+                    state.hide_window(false);
+                } else {
+                    state.render();
+                }
+            }
+            LRESULT(0)
+        }
         WM_WSX_SETTINGS_APPLIED => {
             state.apply_hotkey_and_hooks();
             LRESULT(0)
@@ -1796,8 +2072,8 @@ unsafe extern "system" fn main_wndproc(
                     state.visible = true;
                     state.anim_progress = 1.0;
                     let _ = owner_raw;
-                    let _ = ShowWindow(hwnd, SW_SHOW);
                     state.render();
+                    let _ = ShowWindow(hwnd, SW_SHOW);
                 } else {
                     state.live_preview_mode = false;
                     state.hide_window(true);
@@ -1921,8 +2197,8 @@ unsafe extern "system" fn main_wndproc(
                 let _ = KillTimer(hwnd, TIMER_HIDE_FINISH);
                 let _ = KillTimer(hwnd, TIMER_ANIM);
                 let _ = ShowWindow(hwnd, SW_HIDE);
-                if let Some(ref s) = state.surface {
-                    s.trim();
+                if let Some(ref mut s) = state.surface {
+                    s.release_buffers();
                 }
                 state.visible = false;
                 state.hiding = false;
@@ -1932,7 +2208,13 @@ unsafe extern "system" fn main_wndproc(
         }
         WM_ACTIVATE => {
             let active = (wparam.0 & 0xFFFF) != 0;
-            if !active && state.visible && !state.live_preview_mode && !state.hiding {
+            if !active
+                && state.visible
+                && !state.live_preview_mode
+                && !state.hiding
+                && state.menu_hwnd.0.is_null()
+                && state.menu_open_row.is_none()
+            {
                 if state.last_shown_at.elapsed() >= Duration::from_millis(200) {
                     state.hide_window(false);
                 }
@@ -2011,7 +2293,7 @@ unsafe extern "system" fn main_wndproc(
             if let Some(i) = row {
                 state.selected_idx = i as i32;
                 state.render();
-                state.show_row_context_menu(i);
+                state.show_row_context_menu(i, None, true);
             }
             LRESULT(0)
         }
@@ -2022,7 +2304,8 @@ unsafe extern "system" fn main_wndproc(
                 (state.caret_dip_xy.0 * dpi).round() as i32,
                 (state.caret_dip_xy.1 * dpi).round() as i32,
             );
-            DefWindowProcW(hwnd, msg, wparam, lparam)
+            // 不交给 DefWindowProcW，防止弹出白色旧式默认组合浮框遮挡输入框
+            LRESULT(0)
         }
         WM_IME_COMPOSITION => {
             let changed = state.input.handle_ime_composition(hwnd, lparam.0);
@@ -2032,15 +2315,23 @@ unsafe extern "system" fn main_wndproc(
             }
             state.caret_visible = true;
             state.render();
-            DefWindowProcW(hwnd, msg, wparam, lparam)
+            let dpi = state.surface.as_ref().map(|s| s.dpi_scale()).unwrap_or(1.0);
+            state.input.position_ime_candidate(
+                hwnd,
+                (state.caret_dip_xy.0 * dpi).round() as i32,
+                (state.caret_dip_xy.1 * dpi).round() as i32,
+            );
+            // 完全自绘并自行提交 GCS_RESULTSTR，绝不再转交 DefWindowProcW（杜绝中文重复上屏与白色组合框）
+            LRESULT(0)
         }
         WM_IME_ENDCOMPOSITION => {
             state.input.ime_comp.clear();
             if state.visible {
                 state.render();
             }
-            DefWindowProcW(hwnd, msg, wparam, lparam)
+            LRESULT(0)
         }
+        WM_IME_CHAR => LRESULT(0),
         WM_CHAR => {
             let code = wparam.0 as u16;
             if let Some(ch) = char::from_u32(code as u32) {
@@ -2113,7 +2404,7 @@ unsafe extern "system" fn main_wndproc(
             }
             if vk == VK_APPS.0 || (vk == VK_F10.0 && shift) {
                 if state.selected_idx >= 0 {
-                    state.show_row_context_menu(state.selected_idx as usize);
+                    state.show_row_context_menu(state.selected_idx as usize, None, true);
                 }
                 return LRESULT(0);
             }
@@ -2196,6 +2487,7 @@ unsafe extern "system" fn main_wndproc(
             LRESULT(0)
         }
         WM_DESTROY => {
+            state.close_context_menu();
             hooks::uninstall_all();
             if state.hotkey_registered {
                 let _ = UnregisterHotKey(hwnd, HOTKEY_ID);

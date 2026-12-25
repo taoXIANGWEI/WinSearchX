@@ -1,8 +1,9 @@
 use crate::native::win32;
 use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::Ime::{
-    ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCompositionWindow,
-    CFS_POINT, COMPOSITIONFORM, GCS_COMPSTR, GCS_RESULTSTR,
+    ImmGetCompositionStringW, ImmGetContext, ImmReleaseContext, ImmSetCandidateWindow,
+    ImmSetCompositionWindow, CANDIDATEFORM, CFS_CANDIDATEPOS, CFS_POINT, COMPOSITIONFORM,
+    GCS_COMPSTR, GCS_RESULTSTR,
 };
 
 /// 原生自绘输入框状态（完整支持 UTF-16 光标、全选、剪贴板快捷键与 Win32 中文 IME 组合输入）。
@@ -220,14 +221,14 @@ impl TextInputState {
         (full, prefix)
     }
 
-    /// 处理 `WM_IME_STARTCOMPOSITION`，将中文候选框准确锚定在光标下方。
+    /// 处理 `WM_IME_STARTCOMPOSITION` / `WM_IME_COMPOSITION`，将中文候选栏锚定在光标附近而不遮挡输入文字。
     pub fn position_ime_candidate(&self, hwnd: HWND, caret_px_x: i32, caret_px_y: i32) {
         unsafe {
             let himc = ImmGetContext(hwnd);
             if himc.0.is_null() {
                 return;
             }
-            let form = COMPOSITIONFORM {
+            let comp_form = COMPOSITIONFORM {
                 dwStyle: CFS_POINT,
                 ptCurrentPos: POINT {
                     x: caret_px_x,
@@ -235,7 +236,18 @@ impl TextInputState {
                 },
                 rcArea: Default::default(),
             };
-            let _ = ImmSetCompositionWindow(himc, &form);
+            let _ = ImmSetCompositionWindow(himc, &comp_form);
+
+            let cand_form = CANDIDATEFORM {
+                dwIndex: 0,
+                dwStyle: CFS_CANDIDATEPOS,
+                ptCurrentPos: POINT {
+                    x: caret_px_x,
+                    y: caret_px_y + 4,
+                },
+                rcArea: Default::default(),
+            };
+            let _ = ImmSetCandidateWindow(himc, &cand_form);
             let _ = ImmReleaseContext(hwnd, himc);
         }
     }

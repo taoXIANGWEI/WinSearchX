@@ -1,5 +1,6 @@
 use crate::config::ConfigService;
 use crate::models::AppConfig;
+use crate::native::ntfs::{is_process_elevated, NtfsIndexStatus};
 use crate::native::{everything, win32};
 use crate::skins::{get_skin, Rgba, ALL_SKINS};
 use crate::ui::d2d::{D2dSurface, HAlign, RectF, TextWeight, VAlign};
@@ -16,7 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterClassW, SendMessageW, SetWindowLongPtrW, ShowWindow, CREATESTRUCTW, CS_HREDRAW,
     CS_VREDRAW, GWLP_USERDATA, HTCAPTION, IDC_ARROW, SW_SHOW, WM_APP, WM_CLOSE, WM_DESTROY,
     WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCREATE, WM_NCLBUTTONDOWN,
-    WM_ERASEBKGND, WM_PAINT, WM_SIZE, WNDCLASSW, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOPMOST, WS_POPUP,
+    WM_ERASEBKGND, WM_PAINT, WM_SIZE, WNDCLASSW, WS_EX_LAYERED, WS_EX_TOPMOST, WS_POPUP,
 };
 
 pub const WM_SETTINGS_CLOSED: u32 = WM_APP + 301;
@@ -51,7 +52,10 @@ enum HitAction {
     ToggleStartWithWindows,
     CycleHotkey,
     CycleWebEngine,
+    CycleFileEngine,
     CycleMaxFiles,
+    RestartElevated,
+    RebuildNtfs,
     StartEverything,
     RefreshApps,
     OpenTaskbarSettings,
@@ -68,6 +72,9 @@ struct HitZone {
 pub struct SettingsCallbacks {
     pub on_applied: Arc<dyn Fn() + Send + Sync>,
     pub on_refresh_apps: Arc<dyn Fn() + Send + Sync>,
+    pub on_rebuild_ntfs: Arc<dyn Fn() + Send + Sync>,
+    pub ntfs_status: Arc<dyn Fn() -> NtfsIndexStatus + Send + Sync>,
+    pub on_restart_elevated: Arc<dyn Fn() + Send + Sync>,
     pub on_live_preview_skin: Arc<dyn Fn(String, f64) + Send + Sync>,
     pub on_toggle_live_preview: Arc<dyn Fn(bool, HWND) + Send + Sync>,
 }
@@ -145,7 +152,7 @@ impl SettingsWindow {
 
             let title = HSTRING::from("WinSearchX 设置");
             let Ok(hwnd) = CreateWindowExW(
-                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST,
+                WS_EX_LAYERED | WS_EX_TOPMOST,
                 PCWSTR(class_name.as_ptr()),
                 PCWSTR(title.as_ptr()),
                 WS_POPUP,
@@ -165,9 +172,9 @@ impl SettingsWindow {
             let dpi = win32::get_window_dpi_scale(hwnd);
             (*raw).hwnd = hwnd;
             (*raw).surface = D2dSurface::new(hwnd, w_px.max(1) as u32, h_px.max(1) as u32, dpi).ok();
+            (*raw).render();
             let _ = ShowWindow(hwnd, SW_SHOW);
             win32::force_foreground_window(hwnd);
-            (*raw).render();
             Some(hwnd)
         }
     }
@@ -203,8 +210,8 @@ impl SettingsWindow {
         let badge = RectF::new(192.0, 14.0, 48.0, 17.0);
         surf.fill_rounded_rect(badge, 5.0, Rgba::from_hex("#2D4CC2FF"));
         surf.stroke_rounded_rect(badge, 5.0, 1.0, Rgba::from_hex("#554CC2FF"));
-        surf.draw_text("v0.5.0", badge, 10.0, TextWeight::SemiBold, Rgba::from_hex("#7CE0FF"), HAlign::Center, VAlign::Center, false);
-        surf.draw_text("纯原生 Rust + Direct2D / DirectComposition · 零 WebView2 依赖", RectF::new(62.0, 33.0, 440.0, 18.0), 11.0, TextWeight::Normal, Rgba::from_hex("#8E97A6"), HAlign::Left, VAlign::Center, false);
+        surf.draw_text("v0.6.0", badge, 10.0, TextWeight::SemiBold, Rgba::from_hex("#7CE0FF"), HAlign::Center, VAlign::Center, false);
+        surf.draw_text("纯原生 Rust + 软件 Direct2D + 内置 NTFS MFT/USN · 零 D3D11 驱动依赖", RectF::new(62.0, 33.0, 480.0, 18.0), 11.0, TextWeight::Normal, Rgba::from_hex("#8E97A6"), HAlign::Left, VAlign::Center, false);
 
         let close_r = RectF::new(w - 48.0, 14.0, 32.0, 32.0);
         if close_r.contains(self.hover_pos.0, self.hover_pos.1) {
@@ -416,7 +423,7 @@ impl SettingsWindow {
 
         if !win32::is_system_transparency_enabled() {
             let hint_r = RectF::new(card_a.x + 18.0, card_a.y + 220.0, card_a.w - 36.0, 18.0);
-            surf.draw_text("提示：系统透明效果已关闭，但本程序通过 DirectComposition 仍支持真逐像素透明。", RectF::new(hint_r.x, hint_r.y, hint_r.w - 92.0, hint_r.h), 10.5, TextWeight::Normal, Rgba::from_hex("#F2D98D"), HAlign::Left, VAlign::Center, false);
+            surf.draw_text("提示：系统透明效果已关闭，本程序通过 UpdateLayeredWindow 仍支持真逐像素透明。", RectF::new(hint_r.x, hint_r.y, hint_r.w - 92.0, hint_r.h), 10.5, TextWeight::Normal, Rgba::from_hex("#F2D98D"), HAlign::Left, VAlign::Center, false);
             let link_r = RectF::new(hint_r.right() - 88.0, hint_r.y, 88.0, hint_r.h);
             surf.draw_text("打开系统透明 →", link_r, 10.5, TextWeight::SemiBold, Rgba::from_hex("#7CE0FF"), HAlign::Right, VAlign::Center, false);
             self.hits.push(HitZone { rect: link_r, action: HitAction::OpenPersonalization });
@@ -483,41 +490,77 @@ impl SettingsWindow {
     }
 
     fn render_search(&mut self, surf: &mut D2dSurface, x: f32, y: f32, w: f32) {
-        let card1 = RectF::new(x, y, w, 134.0);
+        let card1 = RectF::new(x, y, w, 174.0);
         self.draw_card(surf, card1);
-        surf.draw_text("搜索行为与网页引擎", RectF::new(card1.x + 18.0, card1.y + 14.0, 260.0, 22.0), 14.0, TextWeight::SemiBold, Rgba::from_hex("#4CC2FF"), HAlign::Left, VAlign::Center, false);
+        surf.draw_text("搜索行为与引擎策略", RectF::new(card1.x + 18.0, card1.y + 14.0, 260.0, 22.0), 14.0, TextWeight::SemiBold, Rgba::from_hex("#4CC2FF"), HAlign::Left, VAlign::Center, false);
 
-        self.draw_selector_row(surf, RectF::new(card1.x + 18.0, card1.y + 48.0, card1.w - 36.0, 32.0), "默认网页搜索引擎：", &self.draft.web_search_engine.clone(), HitAction::CycleWebEngine);
-        self.draw_selector_row(surf, RectF::new(card1.x + 18.0, card1.y + 88.0, card1.w - 36.0, 32.0), "文件最大展示条数：", &format!("{} 条", self.draft.max_file_results), HitAction::CycleMaxFiles);
+        let file_engine_label = match self.draft.file_search_engine.as_str() {
+            "NtfsBuiltin" => "仅内置 NTFS MFT / USN（管理员零依赖全盘秒搜）",
+            "Everything" => "优先 Everything IPC（兼容外部 Everything）",
+            "DirectoryIndex" => "仅原生常用目录索引（免管理员轻量模式）",
+            _ => "自动（内置 NTFS MFT → Everything → 常用目录）",
+        };
+        self.draw_selector_row(surf, RectF::new(card1.x + 18.0, card1.y + 46.0, card1.w - 36.0, 32.0), "文件搜索引擎：", file_engine_label, HitAction::CycleFileEngine);
+        self.draw_selector_row(surf, RectF::new(card1.x + 18.0, card1.y + 86.0, card1.w - 36.0, 32.0), "默认网页搜索引擎：", &self.draft.web_search_engine.clone(), HitAction::CycleWebEngine);
+        self.draw_selector_row(surf, RectF::new(card1.x + 18.0, card1.y + 126.0, card1.w - 36.0, 32.0), "文件最大展示条数：", &format!("{} 条", self.draft.max_file_results), HitAction::CycleMaxFiles);
 
-        let card2 = RectF::new(x, y + 148.0, w, 186.0);
+        // 内置 NTFS MFT / USN 引擎状态卡
+        let card_ntfs = RectF::new(x, y + 188.0, w, 122.0);
+        self.draw_card(surf, card_ntfs);
+        surf.draw_text("内置 NTFS MFT / USN 全盘秒搜（彻底替代 Everything）", RectF::new(card_ntfs.x + 18.0, card_ntfs.y + 14.0, 420.0, 22.0), 13.5, TextWeight::SemiBold, Rgba::from_hex("#4CC2FF"), HAlign::Left, VAlign::Center, false);
+        let ntfs_status = (self.callbacks.ntfs_status)();
+        let ntfs_text = match ntfs_status {
+            NtfsIndexStatus::Ready { volume_count, entry_count } => {
+                format!("已就绪：已索引 {volume_count} 个 NTFS 卷，共 {entry_count} 条文件/目录（USN 日志实时同步中）。")
+            }
+            NtfsIndexStatus::Indexing { volume_count } => {
+                format!("正在后台扫描 {volume_count} 个 NTFS 卷的 MFT 主文件表...")
+            }
+            NtfsIndexStatus::NeedsElevation { volume_count } => {
+                format!("检测到 {volume_count} 个 NTFS 卷；读取 MFT/USN 需要管理员权限，可点击下方按钮通过系统 UAC 一键启用。")
+            }
+            NtfsIndexStatus::Unavailable(reason) => format!("当前不可用：{reason}"),
+            NtfsIndexStatus::Idle => "正在初始化 NTFS 卷检测...".to_string(),
+        };
+        surf.draw_text(&ntfs_text, RectF::new(card_ntfs.x + 18.0, card_ntfs.y + 42.0, card_ntfs.w - 36.0, 34.0), 11.8, TextWeight::Normal, Rgba::from_hex("#C8D0DC"), HAlign::Left, VAlign::Center, true);
+        if is_process_elevated() {
+            let rn = RectF::new(card_ntfs.x + 18.0, card_ntfs.y + 80.0, 178.0, 30.0);
+            self.draw_btn(surf, rn, "重建内置 NTFS 索引", false);
+            self.hits.push(HitZone { rect: rn, action: HitAction::RebuildNtfs });
+        } else {
+            let re = RectF::new(card_ntfs.x + 18.0, card_ntfs.y + 80.0, 268.0, 30.0);
+            self.draw_btn(surf, re, "以管理员身份重启并启用全盘秒搜", true);
+            self.hits.push(HitZone { rect: re, action: HitAction::RestartElevated });
+        }
+
+        let card2 = RectF::new(x, y + 324.0, w, 174.0);
         self.draw_card(surf, card2);
-        surf.draw_text("Everything 秒搜与任务栏管理", RectF::new(card2.x + 18.0, card2.y + 14.0, 280.0, 22.0), 14.0, TextWeight::SemiBold, Rgba::from_hex("#4CC2FF"), HAlign::Left, VAlign::Center, false);
+        surf.draw_text("Everything 兼容与任务栏管理", RectF::new(card2.x + 18.0, card2.y + 14.0, 280.0, 22.0), 13.5, TextWeight::SemiBold, Rgba::from_hex("#4CC2FF"), HAlign::Left, VAlign::Center, false);
         let (avail, loaded) = everything::is_available();
         let status = if avail && loaded {
-            "已连接到桌面版 Everything IPC，正在使用全盘毫秒级秒搜。"
+            "已检测到桌面版 Everything IPC，可与内置引擎无缝切换。"
         } else if avail {
             "已检测到 Everything 窗口，数据库正在加载中..."
         } else if everything::find_installed_everything_exe().is_some() {
-            "未检测到运行中的 Everything IPC 窗口，可点击下方按钮以后台模式拉起。"
+            "未检测到运行中的 Everything IPC 窗口，可按需后台拉起。"
         } else {
-            "未检测到 Everything，当前使用内置多线程常用目录索引（桌面、文档、下载等）。"
+            "未安装 Everything；使用上方内置 NTFS MFT/USN 即可独立完成全盘秒搜。"
         };
-        surf.draw_text(status, RectF::new(card2.x + 18.0, card2.y + 44.0, card2.w - 36.0, 38.0), 12.0, TextWeight::Normal, Rgba::from_hex("#C8D0DC"), HAlign::Left, VAlign::Center, true);
+        surf.draw_text(status, RectF::new(card2.x + 18.0, card2.y + 42.0, card2.w - 36.0, 34.0), 11.8, TextWeight::Normal, Rgba::from_hex("#C8D0DC"), HAlign::Left, VAlign::Center, true);
 
-        let b1 = RectF::new(card2.x + 18.0, card2.y + 94.0, 178.0, 32.0);
+        let b1 = RectF::new(card2.x + 18.0, card2.y + 86.0, 178.0, 32.0);
         self.draw_btn(surf, b1, "后台启动 Everything", false);
         self.hits.push(HitZone { rect: b1, action: HitAction::StartEverything });
 
-        let b2 = RectF::new(card2.x + 206.0, card2.y + 94.0, 128.0, 32.0);
+        let b2 = RectF::new(card2.x + 206.0, card2.y + 86.0, 128.0, 32.0);
         self.draw_btn(surf, b2, "刷新应用索引", false);
         self.hits.push(HitZone { rect: b2, action: HitAction::RefreshApps });
 
-        let b3 = RectF::new(card2.x + 18.0, card2.y + 136.0, 146.0, 32.0);
+        let b3 = RectF::new(card2.x + 18.0, card2.y + 128.0, 146.0, 32.0);
         self.draw_btn(surf, b3, "打开任务栏设置", false);
         self.hits.push(HitZone { rect: b3, action: HitAction::OpenTaskbarSettings });
 
-        let b4 = RectF::new(card2.x + 174.0, card2.y + 136.0, 198.0, 32.0);
+        let b4 = RectF::new(card2.x + 174.0, card2.y + 128.0, 198.0, 32.0);
         self.draw_btn(surf, b4, "生成桌面/开始菜单快捷方式", false);
         self.hits.push(HitZone { rect: b4, action: HitAction::CreateShortcuts });
     }
@@ -525,9 +568,9 @@ impl SettingsWindow {
     fn render_about(&mut self, surf: &mut D2dSurface, x: f32, y: f32, w: f32) {
         let card1 = RectF::new(x, y, w, 152.0);
         self.draw_card(surf, card1);
-        surf.draw_text("WinSearchX v0.5.0 (纯原生 Rust 重构版)", RectF::new(card1.x + 18.0, card1.y + 16.0, card1.w - 36.0, 22.0), 15.0, TextWeight::SemiBold, Rgba::from_hex("#4CC2FF"), HAlign::Left, VAlign::Center, false);
+        surf.draw_text("WinSearchX v0.6.0 (纯原生 Rust 超轻量 + 内置 NTFS 版)", RectF::new(card1.x + 18.0, card1.y + 16.0, card1.w - 36.0, 22.0), 15.0, TextWeight::SemiBold, Rgba::from_hex("#4CC2FF"), HAlign::Left, VAlign::Center, false);
         surf.draw_text(
-            "专为企业终端安全/加密环境打造的极轻量纯原生 Windows 11 搜索替代品。基于 Rust + Win32 + Direct2D + DirectWrite + DirectComposition 构建，零 .NET 运行时、零 WebView2 进程、零 explorer.exe DLL 注入。",
+            "专为企业终端安全/加密环境打造的极轻量纯原生 Windows 11 搜索替代品。基于 Rust + Win32 + 软件 Direct2D + UpdateLayeredWindow + 内置 NTFS MFT/USN 构建，零 D3D11 驱动依赖、零 .NET 运行时、零 WebView2、零 explorer.exe DLL 注入。",
             RectF::new(card1.x + 18.0, card1.y + 46.0, card1.w - 36.0, 48.0),
             12.2,
             TextWeight::Normal,
@@ -725,6 +768,19 @@ impl SettingsWindow {
                 const ENGS: &[&str] = &["Bing", "Baidu", "Google", "GitHub"];
                 let idx = ENGS.iter().position(|&k| k.eq_ignore_ascii_case(&self.draft.web_search_engine)).unwrap_or(0);
                 self.draft.web_search_engine = ENGS[(idx + 1) % ENGS.len()].to_string();
+                self.render();
+            }
+            HitAction::CycleFileEngine => {
+                const MODES: &[&str] = &["Auto", "NtfsBuiltin", "Everything", "DirectoryIndex"];
+                let idx = MODES.iter().position(|&k| k.eq_ignore_ascii_case(&self.draft.file_search_engine)).unwrap_or(0);
+                self.draft.file_search_engine = MODES[(idx + 1) % MODES.len()].to_string();
+                self.render();
+            }
+            HitAction::RestartElevated => {
+                (self.callbacks.on_restart_elevated)();
+            }
+            HitAction::RebuildNtfs => {
+                (self.callbacks.on_rebuild_ntfs)();
                 self.render();
             }
             HitAction::CycleMaxFiles => {

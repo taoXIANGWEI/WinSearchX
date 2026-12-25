@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v0.5.0)'
+        description: 'Release tag name (e.g. v0.6.0)'
         required: true
-        default: 'v0.5.0'
+        default: 'v0.6.0'
 
 permissions:
   contents: write
@@ -101,11 +101,17 @@ jobs:
           @"
           ## WinSearchX $tag (Pure Native Rust Edition)
 
-          纯原生 **Rust + Win32 + Direct2D + DirectWrite + DirectComposition** 打造的 **Windows 11 搜索替代工具**（零 WebView2、零 .NET 运行时、零 \`explorer.exe\` 注入，MIT 开源协议）。
+          纯原生 **Rust + Win32 + 软件 Direct2D + \`UpdateLayeredWindow\` + 内置 NTFS MFT/USN** 打造的 **Windows 11 搜索替代工具**（零 D3D11/GPU 驱动依赖、零 WebView2、零 .NET 运行时、零 \`explorer.exe\` 注入，MIT 开源协议）。
+
+          ### v0.6.0 核心更新
+          - **零 D3D11 极致轻量渲染**：移除硬件 D3D11/DXGI 与显卡驱动编译器加载，改为软件 \`ID2D1DCRenderTarget\` + 32bpp 预乘 \`DIBSection\` + \`UpdateLayeredWindow\`，启动延迟创建并隐藏即释放缓冲，空闲 CPU \`0.00%\`。
+          - **内置纯原生 NTFS MFT / USN Journal 全盘秒搜**：管理员模式下零外部依赖替代 Everything，非管理员无感降级（Everything IPC → 目录索引），设置页支持一键 UAC 重启启用。
+          - **行内悬浮快捷按钮 & 自绘 Fluent 操作菜单**：悬浮/选中行右侧提供 \`...\` 与 \`↗\`，弹出可溢出浮窗边界、深浅皮肤自适应的圆角操作菜单（管理员运行、固定到开始/任务栏、打开文件位置、应用设置、卸载、从列表中移除等）。
+          - **中文输入法修复**：自绘组合下划线与候选词定位，解决中文重复上屏与白色旧式组合框问题。
 
           ### 下载说明 / Downloads
           - **\`$setupName\`** — Windows 安装向导（支持免管理员权限安装、桌面快捷方式与开机自启）。
-          - **\`$zipName\`** — 纯原生单文件绿色版（解压即用，体积仅数 MB）。
+          - **\`$zipName\`** — 纯原生单文件绿色版（解压即用，体积约 1 MB）。
           - **\`SHA256SUMS.txt\`** — 安装包与压缩包 SHA-256 校验值。
           "@ | Out-File -FilePath "dist/release_notes.md" -Encoding utf8
 
