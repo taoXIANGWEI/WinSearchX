@@ -2,6 +2,8 @@
 
 [English](README_EN.md) | 简体中文
 
+[![LINUX DO](https://img.shields.io/badge/Community-LINUX%20DO-1f6feb?style=flat-square)](https://linux.do)
+
 **WinSearchX** 是一款专为 Windows 11 打造的**纯原生 Rust** 桌面搜索引擎替代工具（**Win32 + 软件 Direct2D + `UpdateLayeredWindow` + 内置 NTFS MFT/USN**），**零 D3D11/GPU 驱动依赖、零 WebView2、零 .NET 运行时、零 `explorer.exe` DLL 注入**。
 
 ## 为什么开发 WinSearchX？
@@ -41,6 +43,10 @@ cargo build --release
 ```
 
 生成的可执行文件位于 `target\release\WinSearchX.exe`。
+
+## 社区交流
+
+欢迎前往 **[LINUX DO 社区](https://linux.do)**（真诚、友善、团结、专业，共建你我引以为荣之社区）交流使用体验、反馈问题或讨论优化思路。
 
 ## 开源协议
 

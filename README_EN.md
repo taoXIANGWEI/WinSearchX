@@ -2,6 +2,8 @@
 
 简体中文 | [English](README_EN.md)
 
+[![LINUX DO](https://img.shields.io/badge/Community-LINUX%20DO-1f6feb?style=flat-square)](https://linux.do)
+
 **WinSearchX** is a **pure-native Rust** Windows 11 desktop search replacement built with **Win32 + Software Direct2D + `UpdateLayeredWindow` + Built-in NTFS MFT/USN** — **zero D3D11/GPU driver stack, zero WebView2, zero .NET runtime, zero `explorer.exe` DLL injection**.
 
 ## Why WinSearchX?
@@ -40,6 +42,10 @@ cargo build --release
 ```
 
 The output binary is at `target\release\WinSearchX.exe`.
+
+## Community
+
+Discussion, feedback, and ideas are welcome on **[LINUX DO](https://linux.do)** — thanks to the community for supporting open-source developers.
 
 ## License
 
