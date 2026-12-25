@@ -8,6 +8,14 @@
 
 In enterprise DLP / transparent-encryption environments, Windows 11's built-in search (`SearchHost.exe`) relies heavily on WebView2 / Edge components and can easily freeze or render blank. WinSearchX replaces it with a sub-megabyte pure-native Rust binary that drops heavy GPU driver stacks, keeps idle CPU at 0%, and is immune to WebView2/script issues.
 
+## Screenshots
+
+| Compact Popup & Fluent Action Menu | Start Panel & Pinyin Highlight |
+| :---: | :---: |
+| ![Compact popup with Fluent menu](docs/screenshots/01_compact_menu.png) | ![Start panel with Pinyin search](docs/screenshots/02_start_pinyin_search.png) |
+| **Live Calculator & Base Conversion** | **Settings & 8 Glass Skins** |
+| ![Live calculator preview](docs/screenshots/03_start_calc_preview.png) | ![Settings and glass skins](docs/screenshots/04_settings_skins.png) |
+
 ## Key Features (v0.6.0 Ultra-Light Rendering + Built-in NTFS Search)
 
 - **Zero D3D11 / Ultra-Low Memory**: Uses software `ID2D1DCRenderTarget` + 32bpp premultiplied `DIBSection` + `UpdateLayeredWindow` with lazy surface creation and automatic buffer release when hidden — completely avoids loading `d3d11.dll` / `dxgi.dll` / GPU driver compilers.

@@ -8,6 +8,14 @@
 
 在部分企业终端安全/透明加密（DLP）环境中，Windows 11 内置搜索（`SearchHost.exe`）因依赖 WebView2 / Edge 进程与脚本组件，极易出现搜索面板空白、卡死或持续转圈。WinSearchX 使用纯原生 Rust 从零构建，彻底绕开浏览器内核与重型 GPU 驱动栈，做到**亚 MB 级单文件、极低常驻内存、隐藏态 0% CPU、100% 免疫脚本/WebView2 故障**。
 
+## 界面预览
+
+| 紧凑极简浮窗 & Fluent 操作菜单 | 开始菜单大面板 & 拼音首字母高亮 |
+| :---: | :---: |
+| ![紧凑极简浮窗与操作菜单](docs/screenshots/01_compact_menu.png) | ![开始菜单大面板与拼音高亮](docs/screenshots/02_start_pinyin_search.png) |
+| **实时计算器 & 进制预览** | **外观设置 & 8 套深浅玻璃皮肤** |
+| ![实时计算器英雄卡](docs/screenshots/03_start_calc_preview.png) | ![设置面板与皮肤预设](docs/screenshots/04_settings_skins.png) |
+
 ## 核心特性（v0.6.0 超轻量渲染 + 内置 NTFS 全盘秒搜）
 
 - **极致轻量（零 D3D11 驱动依赖）**：重构为软件 `ID2D1DCRenderTarget` + 32bpp 预乘 `DIBSection` + `UpdateLayeredWindow`，**彻底移除 `d3d11.dll` / `dxgi.dll` / 显卡驱动编译器加载**；启动延迟创建渲染表面，隐藏态自动释放像素与位图缓冲，空闲 CPU **0.00%**。
