@@ -12,9 +12,9 @@ In enterprise DLP / transparent-encryption environments, Windows 11's built-in s
 
 ## Screenshots
 
-| Compact Popup & Fluent Action Menu | Start Panel & Pinyin Highlight |
+| Compact Floating Popup (Win+S / Taskbar) | Start Panel & Pinyin Highlight |
 | :---: | :---: |
-| ![Compact popup with Fluent menu](docs/screenshots/01_compact_menu.png) | ![Start panel with Pinyin search](docs/screenshots/02_start_pinyin_search.png) |
+| ![Compact floating popup](docs/screenshots/01_compact_menu.png) | ![Start panel with Pinyin search](docs/screenshots/02_start_pinyin_search.png) |
 | **Live Calculator & Base Conversion** | **Settings & 8 Glass Skins** |
 | ![Live calculator preview](docs/screenshots/03_start_calc_preview.png) | ![Settings and glass skins](docs/screenshots/04_settings_skins.png) |
 

@@ -12,9 +12,9 @@
 
 ## 界面预览
 
-| 紧凑极简浮窗 & Fluent 操作菜单 | 开始菜单大面板 & 拼音首字母高亮 |
+| 紧凑极简浮窗（Win+S / 任务栏搜索） | 开始菜单大面板 & 拼音首字母高亮 |
 | :---: | :---: |
-| ![紧凑极简浮窗与操作菜单](docs/screenshots/01_compact_menu.png) | ![开始菜单大面板与拼音高亮](docs/screenshots/02_start_pinyin_search.png) |
+| ![紧凑极简浮窗](docs/screenshots/01_compact_menu.png) | ![开始菜单大面板与拼音高亮](docs/screenshots/02_start_pinyin_search.png) |
 | **实时计算器 & 进制预览** | **外观设置 & 8 套深浅玻璃皮肤** |
 | ![实时计算器英雄卡](docs/screenshots/03_start_calc_preview.png) | ![设置面板与皮肤预设](docs/screenshots/04_settings_skins.png) |
 
