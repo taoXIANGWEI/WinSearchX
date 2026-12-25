@@ -1,8 +1,8 @@
 #ifndef AppVersion
-  #define AppVersion "0.3.1"
+  #define AppVersion "0.5.0"
 #endif
 #ifndef AppTag
-  #define AppTag "v0.3.1"
+  #define AppTag "v0.5.0"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\dist\portable"
@@ -28,7 +28,7 @@ ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
 AppMutex=WinSearchX_SingleInstance_Mutex
 CloseApplications=force
-SetupIconFile=..\src\WinSearchX\Assets\app.ico
+SetupIconFile=..\assets\app.ico
 UninstallDisplayIcon={app}\WinSearchX.exe
 LicenseFile=..\LICENSE
 OutputDir={#OutputDir}

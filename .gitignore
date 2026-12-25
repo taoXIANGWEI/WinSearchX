@@ -1,19 +1,13 @@
-# .NET 构建产物与临时文件
-bin/
-obj/
-out/
-publish/
-*.user
-*.suo
-*.userosscache
-*.sln.docstates
-.vs/
-.idea/
-.vscode/
+# Rust 构建产物与临时文件
+/target
+dist/
+artifacts/
+*.pdb
 *.log
 *.tmp
 *.bak
-TestResults/
-packages/
-artifacts/
-dist/
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo

@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v0.3.1)'
+        description: 'Release tag name (e.g. v0.5.0)'
         required: true
-        default: 'v0.3.1'
+        default: 'v0.5.0'
 
 permissions:
   contents: write
@@ -21,10 +21,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup .NET 6 SDK
-        uses: actions/setup-dotnet@v4
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
-          dotnet-version: '6.0.x'
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'Cargo.toml') }}
 
       - name: Resolve version and tag
         shell: pwsh
@@ -36,29 +45,18 @@ jobs:
           "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Tag=$tag Version=$ver"
 
-      - name: Build and run self-tests
+      - name: Run tests and build release binary
         shell: pwsh
         run: |
-          dotnet build WinSearchX.sln -c Release
-          dotnet run --project tests/WinSearchX.SelfTest/WinSearchX.SelfTest.csproj -c Release --no-build
+          cargo test --release
+          cargo build --release --locked
 
-      - name: Publish self-contained single-file portable package
+      - name: Package portable zip
         shell: pwsh
         run: |
           $portableDir = Join-Path $PWD "dist/portable"
           New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
-          dotnet publish src/WinSearchX/WinSearchX.csproj `
-            -c Release `
-            -r win-x64 `
-            --self-contained true `
-            -p:PublishSingleFile=true `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:EnableCompressionInSingleFile=true `
-            -p:DebugType=None `
-            -p:DebugSymbols=false `
-            -p:Version="$env:APP_VERSION" `
-            -o $portableDir
-
+          Copy-Item "target/release/WinSearchX.exe" -Destination $portableDir -Force
           Copy-Item LICENSE, README.md, README_EN.md -Destination $portableDir -Force
           $zipPath = Join-Path $PWD "dist/WinSearchX-$($env:RELEASE_TAG)-win-x64-Portable.zip"
           Compress-Archive -Path "$portableDir/*" -DestinationPath $zipPath -Force
@@ -101,40 +99,23 @@ jobs:
           $lines | Out-File -FilePath "dist/SHA256SUMS.txt" -Encoding utf8
 
           @"
-          ## WinSearchX $tag
+          ## WinSearchX $tag (Pure Native Rust Edition)
 
-          轻量级、纯原生、零 WebView2 依赖的 **Windows 11 搜索替代工具**（MIT 开源协议）。
-          Lightweight, pure-native, zero-WebView2 **Windows 11 Search replacement** (MIT License).
+          纯原生 **Rust + Win32 + Direct2D + DirectWrite + DirectComposition** 打造的 **Windows 11 搜索替代工具**（零 WebView2、零 .NET 运行时、零 \`explorer.exe\` 注入，MIT 开源协议）。
 
           ### 下载说明 / Downloads
-          - **\`$setupName\`** — Windows 安装向导（支持免管理员权限安装、桌面快捷方式与开机自启配置）。
-            Standard Windows installer (supports non-admin per-user install, desktop shortcut, and startup option).
-          - **\`$zipName\`** — 自包含单文件绿色免安装版（内置 .NET 6 运行时，解压即用）。
-            Self-contained single-file portable package (includes .NET 6 runtime, no installation required).
+          - **\`$setupName\`** — Windows 安装向导（支持免管理员权限安装、桌面快捷方式与开机自启）。
+          - **\`$zipName\`** — 纯原生单文件绿色版（解压即用，体积仅数 MB）。
           - **\`SHA256SUMS.txt\`** — 安装包与压缩包 SHA-256 校验值。
+          "@ | Out-File -FilePath "dist/release_notes.md" -Encoding utf8
 
-          ### 核心特性摘要 / Highlights
-          - **新装程序自动实时索引 & 编码修复**：新增开始菜单、桌面可执行快捷方式及 Store \`Packages\` 目录实时监听（防抖自动增量更新），并修复 \`SHFILEINFO\` Unicode 截断 Bug，新装软件无需手动刷新即刻搜到。
-          - **“全部”标签应用严格优先排序**：引入分层排序与防挤占配额机制，确保“全部”列表中应用程序始终优先于普通文件展示，粘贴绝对路径则直达文件/目录。
-          - **Win11 Fluent 2 旗舰风界面**：内置 **首页启动台（Home Launchpad）**、8 套深浅双色皮肤（含冰白磨砂与浅色云母）、15%~100% 真透明滑块、水银滑动胶囊 Tab、关键词/拼音高亮与立体 \`<kbd>\` 键帽。
-          - **富媒体右侧预览 & 双栏设置中心**：支持图片缩略图、文本/代码前 12 行安全预览、计算器大字卡、\`#HEX\` / \`rgb()\` 实时色块与主窗口实时联动预览。
-          - **零 WebView2 & 全入口接管**：支持 \`Win + S\`、开始菜单顶部搜索栏拦截（\`Alt + ←\` 返回）、任务栏搜索接管及 Everything IPC 全盘秒搜。
-          "@ | Out-File -FilePath "dist/release-notes.md" -Encoding utf8
-
-      - name: Publish GitHub Release
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $tag = $env:RELEASE_TAG
-          $setup = "dist/WinSearchX-$tag-win-x64-Setup.exe"
-          $zip = "dist/WinSearchX-$tag-win-x64-Portable.zip"
-          $sums = "dist/SHA256SUMS.txt"
-
-          $exists = gh release view $tag 2>$null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $setup $zip $sums --clobber
-            gh release edit $tag --notes-file dist/release-notes.md --title "WinSearchX $tag"
-          } else {
-            gh release create $tag $setup $zip $sums --title "WinSearchX $tag" --notes-file dist/release-notes.md --latest
-          }
+      - name: Upload assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: WinSearchX ${{ env.RELEASE_TAG }}
+          body_path: dist/release_notes.md
+          files: |
+            dist/WinSearchX-${{ env.RELEASE_TAG }}-win-x64-Setup.exe
+            dist/WinSearchX-${{ env.RELEASE_TAG }}-win-x64-Portable.zip
+            dist/SHA256SUMS.txt
