@@ -49,6 +49,4 @@ Discussion, feedback, and ideas are welcome on **[LINUX DO](https://linux.do)** 
 
 ## License
 
-[MIT + No Capture License (MITNC-1.1)](LICENSE)
-
-> Built on permissive MIT-style terms while excluding parties engaged in asymmetric AI research restrictions or VIP gating. This is a source-available license (not OSI-approved Open Source).
+[MIT License](LICENSE)

@@ -3,7 +3,7 @@ name = "winsearchx"
 version = "0.6.0"
 edition = "2021"
 description = "纯原生 Rust Windows 11 搜索替代工具（Win32 + 软件 Direct2D + UpdateLayeredWindow + 内置 NTFS MFT/USN，零 D3D11 驱动/零 WebView2）"
-license-file = "LICENSE"
+license = "MIT"
 repository = "https://github.com/taoXIANGWEI/WinSearchX"
 
 [lib]

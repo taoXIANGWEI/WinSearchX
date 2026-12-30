@@ -228,7 +228,7 @@ impl SettingsWindow {
         surf.fill_rect(RectF::new(1.0, footer_y, w - 2.0, 1.0), Rgba::from_hex("#26FFFFFF"));
 
         surf.draw_text(
-            "WinSearchX · Rust Native · MITNC-1.1 · taoXIANGWEI",
+            "WinSearchX · Rust Native · Open Source (MIT) · taoXIANGWEI",
             RectF::new(20.0, footer_y, 400.0, footer_h),
             11.0,
             TextWeight::Normal,

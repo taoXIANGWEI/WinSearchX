@@ -101,7 +101,7 @@ jobs:
           @"
           ## WinSearchX $tag (Pure Native Rust Edition)
 
-          纯原生 **Rust + Win32 + 软件 Direct2D + \`UpdateLayeredWindow\` + 内置 NTFS MFT/USN** 打造的 **Windows 11 搜索替代工具**（零 D3D11/GPU 驱动依赖、零 WebView2、零 .NET 运行时、零 \`explorer.exe\` 注入，MITNC-1.1 许可协议）。
+          纯原生 **Rust + Win32 + 软件 Direct2D + \`UpdateLayeredWindow\` + 内置 NTFS MFT/USN** 打造的 **Windows 11 搜索替代工具**（零 D3D11/GPU 驱动依赖、零 WebView2、零 .NET 运行时、零 \`explorer.exe\` 注入，MIT 开源协议）。
 
           ### v0.6.0 核心更新
           - **零 D3D11 极致轻量渲染**：移除硬件 D3D11/DXGI 与显卡驱动编译器加载，改为软件 \`ID2D1DCRenderTarget\` + 32bpp 预乘 \`DIBSection\` + \`UpdateLayeredWindow\`，启动延迟创建并隐藏即释放缓冲，空闲 CPU \`0.00%\`。

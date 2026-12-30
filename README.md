@@ -48,8 +48,6 @@ cargo build --release
 
 欢迎前往 **[LINUX DO 社区](https://linux.do)**（真诚、友善、团结、专业，共建你我引以为荣之社区）交流使用体验、反馈问题或讨论优化思路。
 
-## 许可协议
+## 开源协议
 
-[MIT + No Capture License (MITNC-1.1)](LICENSE)
-
-> 基于 MIT 宽松条款，排除对公众限制 AI 研究或进行不对称 VIP 门控的特定主体，属于源码可用（Source-Available）协议（非 OSI 认证开源）。
+[MIT License](LICENSE)
